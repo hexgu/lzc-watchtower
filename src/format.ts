@@ -5,6 +5,11 @@ export function fmtTime(unix?: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function fmtIso(unix?: number): string {
+  if (!unix) return '';
+  return new Date(unix * 1000).toISOString();
+}
+
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return '—';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -57,7 +62,13 @@ export const policyLabels: Record<string, string> = {
   pinned: '固定不更新',
 };
 
-export function stateTone(state: string): string {
+export const riskLabels: Record<string, string> = {
+  low: '低风险',
+  medium: '中风险',
+  high: '高风险（跨 major）',
+};
+
+export function stateTone(state: string): 'ok' | 'info' | 'warn' | 'danger' | 'muted' {
   switch (state) {
     case 'DONE':
       return 'ok';
@@ -74,7 +85,6 @@ export function stateTone(state: string): string {
       return 'danger';
     case 'CANCELED':
     case 'DISMISSED':
-      return 'muted';
     default:
       return 'muted';
   }

@@ -118,47 +118,119 @@ export interface Settings {
   version: string;
 }
 
+export interface MeInfo {
+  uid: string;
+  role: string;
+  hasInstallPermission: boolean;
+  initialized: boolean;
+  demo: boolean;
+}
+
+export interface HealthInfo {
+  version: string;
+  db: string;
+  gateway: string;
+  provider: string;
+  dryRun: boolean;
+  demo: boolean;
+  time: number;
+}
+
+export interface VerifyInfo {
+  gateway: string;
+  lpks: boolean;
+  provider: string;
+  admin: {
+    uid: string;
+    ok: boolean;
+    role?: string;
+    hasInstallPermission?: boolean;
+    error?: string;
+  };
+}
+
+export interface WatchtowerEvent {
+  type: 'apps' | 'check' | 'update' | 'task';
+  data: Record<string, unknown>;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'X-Updater-Request': '1' };
   if (init?.body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { ...init, headers: { ...headers, ...(init?.headers as any) } });
+  const res = await fetch(path, { ...init, headers: { ...headers, ...(init?.headers as Record<string, string>) } });
   const text = await res.text();
-  let data: any = null;
+  let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
     data = text;
   }
-  if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const errObj = data && typeof data === 'object' && 'error' in data ? (data as { error?: string }).error : undefined;
+    throw new Error(errObj || `HTTP ${res.status}`);
+  }
   return data as T;
 }
 
 export const api = {
-  health: () => req<any>('/api/healthz'),
-  me: () => req<any>('/api/me'),
+  health: () => req<HealthInfo>('/api/healthz'),
+  me: () => req<MeInfo>('/api/me'),
   apps: () => req<{ apps: AppInfo[] }>('/api/apps'),
   app: (pkgId: string) =>
     req<{ app: AppInfo; images: ImageInfo[]; updates: UpdateInfo[] }>(`/api/apps/${encodeURIComponent(pkgId)}`),
-  refresh: () => req<any>('/api/apps/refresh', { method: 'POST' }),
-  checkAll: () => req<any>('/api/check', { method: 'POST' }),
-  check: (pkgId: string) => req<any>(`/api/apps/${encodeURIComponent(pkgId)}/check`, { method: 'POST' }),
+  refresh: () => req<{ ok: boolean }>('/api/apps/refresh', { method: 'POST' }),
+  checkAll: () => req<{ ok: boolean; checked: number }>('/api/check', { method: 'POST' }),
+  check: (pkgId: string) => req<{ ok: boolean; updateId?: string; state: string }>(`/api/apps/${encodeURIComponent(pkgId)}/check`, { method: 'POST' }),
   tracking: (pkgId: string, body: { enabled?: boolean; autoApply?: boolean }) =>
-    req<any>(`/api/apps/${encodeURIComponent(pkgId)}/tracking`, { method: 'PATCH', body: JSON.stringify(body) }),
-  image: (pkgId: string, id: number, body: any) =>
-    req<any>(`/api/apps/${encodeURIComponent(pkgId)}/images/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
-  updates: (state?: string) => req<{ updates: UpdateInfo[] }>(`/api/updates${state ? `?state=${state}` : ''}`),
+    req<{ ok: boolean }>(`/api/apps/${encodeURIComponent(pkgId)}/tracking`, { method: 'PATCH', body: JSON.stringify(body) }),
+  image: (pkgId: string, id: number, body: Record<string, unknown>) =>
+    req<{ ok: boolean; supported?: boolean; reason?: string }>(`/api/apps/${encodeURIComponent(pkgId)}/images/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  updates: (state?: string) => req<{ updates: UpdateInfo[] }>(`/api/updates${state ? `?state=${encodeURIComponent(state)}` : ''}`),
   diff: (id: string) =>
-    req<{ update: UpdateInfo; changes: Changes; risk: string }>(`/api/updates/${id}/diff`),
-  build: (id: string) => req<any>(`/api/updates/${id}/build`, { method: 'POST' }),
-  approve: (id: string) => req<any>(`/api/updates/${id}/approve`, { method: 'POST' }),
-  apply: (id: string) => req<any>(`/api/updates/${id}/apply`, { method: 'POST' }),
-  cancel: (id: string) => req<any>(`/api/updates/${id}/cancel`, { method: 'POST' }),
-  retry: (id: string) => req<any>(`/api/updates/${id}/retry`, { method: 'POST' }),
-  rollback: (id: string) => req<any>(`/api/updates/${id}/rollback`, { method: 'POST' }),
+    req<{ update: UpdateInfo; changes: Changes; risk: string }>(`/api/updates/${encodeURIComponent(id)}/diff`),
+  build: (id: string) => req<{ ok: boolean; sha256: string; entryCount: number; version: string }>(`/api/updates/${encodeURIComponent(id)}/build`, { method: 'POST' }),
+  approve: (id: string) => req<{ ok: boolean }>(`/api/updates/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  apply: (id: string) => req<{ ok: boolean }>(`/api/updates/${encodeURIComponent(id)}/apply`, { method: 'POST' }),
+  cancel: (id: string) => req<{ ok: boolean }>(`/api/updates/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  retry: (id: string) => req<{ ok: boolean }>(`/api/updates/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  rollback: (id: string) => req<{ ok: boolean }>(`/api/updates/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
   history: () => req<{ updates: UpdateInfo[] }>('/api/history'),
   audit: () => req<{ audit: AuditRow[] }>('/api/audit'),
   settings: () => req<Settings>('/api/settings'),
-  saveSettings: (body: any) => req<any>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
-  verify: () => req<any>('/api/setup/verify', { method: 'POST' }),
-  task: (id: string) => req<TaskInfo>(`/api/tasks/${id}`),
+  saveSettings: (body: Record<string, unknown>) => req<{ ok: boolean }>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  verify: () => req<VerifyInfo>('/api/setup/verify', { method: 'POST' }),
+  task: (id: string) => req<TaskInfo>(`/api/tasks/${encodeURIComponent(id)}`),
 };
+
+export function subscribeEvents(
+  onEvent: (event: WatchtowerEvent) => void,
+  onStatus?: (connected: boolean) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  const source = new EventSource('/api/events');
+  const types: WatchtowerEvent['type'][] = ['apps', 'check', 'update', 'task'];
+
+  source.onopen = () => onStatus?.(true);
+  source.onerror = () => onStatus?.(false);
+
+  for (const type of types) {
+    source.addEventListener(type, (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as Record<string, unknown>;
+        onEvent({ type, data });
+      } catch {
+        // Ignore malformed SSE frames.
+      }
+    });
+  }
+
+  return () => {
+    source.close();
+    onStatus?.(false);
+  };
+}

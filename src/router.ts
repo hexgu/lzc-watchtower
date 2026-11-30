@@ -1,21 +1,37 @@
 import { createSignal } from 'solid-js';
 
-const [hash, setHash] = createSignal(normalize(window.location.hash));
-
 function normalize(h: string): string {
   if (!h || h === '#') return '/';
   return h.startsWith('#') ? h.slice(1) : h;
 }
 
-window.addEventListener('hashchange', () => setHash(normalize(window.location.hash)));
+const initialHash = typeof window !== 'undefined' ? normalize(window.location.hash) : '/';
+const [hash, setHash] = createSignal(initialHash);
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => setHash(normalize(window.location.hash)));
+}
 
 export function route() {
   return hash();
 }
 
 export function navigate(path: string) {
+  if (typeof window === 'undefined') return;
   if (normalize(window.location.hash) === path) return;
-  window.location.hash = path;
+  const apply = () => {
+    window.location.hash = path;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+  const reduced =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
+  if (!reduced && typeof doc.startViewTransition === 'function') {
+    doc.startViewTransition(apply);
+  } else {
+    apply();
+  }
 }
 
 export interface Parsed {
