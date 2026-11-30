@@ -1,0 +1,23 @@
+package: cloud.lazycat.app.watchtower
+version: "0.1.9"
+name: 懒猫 Watchtower
+description: 检查已安装应用的镜像更新，重打包 LPK，并通过平台 InstallLPK 覆盖安装。
+author: hexgu
+license: MIT
+min_os_version: "1.5.0"
+admin_only: true
+locales:
+  zh-CN:
+    name: 懒猫 Watchtower
+    description: 检查已安装应用的镜像更新，重打包 LPK，并通过平台覆盖安装升级。
+  en-US:
+    name: LazyCat Watchtower
+    description: Check image updates for installed apps, repack LPKs, and upgrade through the platform.
+permissions:
+  required:
+    - net.internet
+    - net.lan
+    # Only used for the read-only /lpks and /pkgm-run mounts in lzc-build.yml.
+    - compose.override
+  optional:
+    - user.notify

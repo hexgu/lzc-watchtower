@@ -1,0 +1,16 @@
+usage: |
+  在「应用」页选择要追踪的应用与镜像，配置检测源、镜像源与策略。
+  默认只检测（dry-run）；确认 diff 无误后可逐应用批准并安装。
+application:
+  subdomain: watchtower
+  background_task: true
+  upstreams:
+    - location: /
+      backend: http://127.0.0.1:8080
+      backend_launch_command: /lzcapp/pkg/content/run.sh
+  environment:
+    - UPDATER_STATE_DIR=/lzcapp/var
+    - UPDATER_LPK_DIR=/lpks
+    - UPDATER_PKGM_RUN=/pkgm-run
+    - UPDATER_ADDR=0.0.0.0:8080
+    - UPDATER_DRY_RUN=1

@@ -1,0 +1,11 @@
+buildscript: sh build.sh
+manifest: ./lzc-manifest.yml
+contentdir: ./content
+icon: ./icon.png
+pkgout: ./
+compose_override:
+  services:
+    app:
+      volumes:
+        - /lzcsys/data/system/pkgm/lpks:/lpks:ro
+        - /lzcsys/data/system/pkgm/run:/pkgm-run:ro
