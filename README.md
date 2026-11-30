@@ -94,8 +94,8 @@ sh build.sh
 
 ```bash
 lzc-cli project lint
-lzc-cli project release -o watchtower-0.3.0.lpk
-lzc-cli app install watchtower-0.3.0.lpk
+lzc-cli project release -o watchtower-0.3.1.lpk
+lzc-cli app install watchtower-0.3.1.lpk
 ```
 
 > lzc-cli 2.0.9 没有 `project build`，发布包使用 `project release`。安装前如提示公钥未受信，按 CLI 输出的 `https://dev.<box>/auth?key=...` 用微服管理员账号授权一次。
@@ -163,6 +163,13 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 上游设置会以 `source_override` 落库，后续 LPK 重新扫描不会覆盖；`registry.lazycat.cloud` 且未配置上游的镜像保持 `no_upstream`，不会误报更新。
 
 ## 验证状态
+
+### 0.3.1 稳定性修复（2026-11-30）
+
+- 修复懒猫 SDK CJS 嵌套导出导致的平台检测异常：设置页 / 自检不再刷 `[lzc-client] call failed` 警告（实测页面加载 4 秒内 0 条警告）。
+- 修复按钮文案压缩、Switch 滑块越界与输入框 / 搜索栏对齐；表格标题改为可点击链接。
+- 设置页配置状态同步为缺失字段补空值保护。
+- 真实微服 `jarrylab` 覆盖升级 0.3.0 → 0.3.1，容器 `running (healthy)`；浏览器级 e2e **34/34 通过**（桌面 1440×900 + 移动 390×844），0 未捕获异常、0 失败请求。
 
 ### 0.3.0 新前端（真实微服浏览器级 e2e，2026-11-30）
 

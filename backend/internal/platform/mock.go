@@ -32,7 +32,7 @@ func NewMock() *MockProvider {
 			{AppID: "cloud.lazycat.app.gitea", Version: "1.22.3", Title: "Gitea", Owner: "uid-alice", DeployID: "d-gitea", Subdomain: "git", Status: "Installed", InstanceStatus: "Status_Running"},
 			{AppID: "cloud.lazycat.app.vaultwarden", Version: "1.32.1", Title: "Vaultwarden", Owner: "uid-admin", DeployID: "d-vault", Subdomain: "vault", Status: "Installed", InstanceStatus: "Status_Running"},
 			{AppID: "cloud.lazycat.app.jellyfin", Version: "10.10.3", Title: "Jellyfin", Owner: "uid-admin", DeployID: "d-jelly", Subdomain: "media", MultiInstance: true, Status: "Installed", InstanceStatus: "Status_Running"},
-			{AppID: "cloud.lazycat.app.watchtower", Version: "0.3.0", Title: "懒猫应用更新器", Owner: "uid-admin", DeployID: "d-self", Subdomain: "updater", Status: "Installed", InstanceStatus: "Status_Running"},
+			{AppID: "cloud.lazycat.app.watchtower", Version: "0.3.1", Title: "懒猫应用更新器", Owner: "uid-admin", DeployID: "d-self", Subdomain: "updater", Status: "Installed", InstanceStatus: "Status_Running"},
 			{AppID: "cloud.lazycat.app.kavita", Version: "0.8.4", Title: "Kavita", Owner: "uid-admin", DeployID: "d-kavita", Subdomain: "read", Status: "Installed", InstanceStatus: "Status_Running"},
 			{AppID: "cloud.lazycat.app.photoprism", Version: "240915", Title: "PhotoPrism", Owner: "uid-admin", DeployID: "d-photo", Subdomain: "prism", Status: "Installed", InstanceStatus: "Status_Running"},
 			{AppID: "cloud.lazycat.app.transmission", Version: "4.1.4", Title: "Transmission", Owner: "uid-admin", DeployID: "d-trans", Subdomain: "trans", Status: "Installed", InstanceStatus: "Status_Running"},
