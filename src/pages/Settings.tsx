@@ -56,11 +56,11 @@ export default function Settings() {
     () => p.data(),
     (d) => {
       if (!d) return;
-      setDryRun(d.dryRun);
-      setPolicy(d.versionPolicy);
-      setAdmin(d.adminUid);
-      setMirrors(d.registry.mirrors.map((m) => ({ ...m })));
-      setFallback(d.registry.fallbackToUpstream);
+      setDryRun(d.dryRun ?? true);
+      setPolicy(d.versionPolicy ?? 'follow_tag');
+      setAdmin(d.adminUid ?? '');
+      setMirrors((d.registry?.mirrors ?? []).map((m) => ({ ...m })));
+      setFallback(Boolean(d.registry?.fallbackToUpstream));
     },
   );
 
