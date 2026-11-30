@@ -94,8 +94,8 @@ sh build.sh
 
 ```bash
 lzc-cli project lint
-lzc-cli project release -o watchtower-0.3.1.lpk
-lzc-cli app install watchtower-0.3.1.lpk
+lzc-cli project release -o watchtower-0.3.2.lpk
+lzc-cli app install watchtower-0.3.2.lpk
 ```
 
 > lzc-cli 2.0.9 没有 `project build`，发布包使用 `project release`。安装前如提示公钥未受信，按 CLI 输出的 `https://dev.<box>/auth?key=...` 用微服管理员账号授权一次。
@@ -163,6 +163,12 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 上游设置会以 `source_override` 落库，后续 LPK 重新扫描不会覆盖；`registry.lazycat.cloud` 且未配置上游的镜像保持 `no_upstream`，不会误报更新。
 
 ## 验证状态
+
+### 0.3.2 应用列表分栏（2026-11-30）
+
+- 「应用 → 全部」只列出受支持的应用；不支持的 LPK 仅保留在「不支持」栏，不再淹没主列表。
+- 真实微服 `jarrylab` 覆盖升级 0.3.1 → 0.3.2：64 个应用中 17 个支持、47 个不支持；容器 `Up (healthy)`，启动日志 `initial inventory ok apps=64`。
+- 应用列表截图更新为 0.3.2 演示模式。
 
 ### 0.3.1 稳定性修复（2026-11-30）
 
