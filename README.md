@@ -1,0 +1,246 @@
+# 懒猫 Watchtower
+
+运行在懒猫微服里的**应用自动更新器**：像 Watchtower 一样盯镜像，但升级动作不碰 Docker socket，而是走平台官方的 **LPK 覆盖安装**。
+
+```
+监控镜像 → 读取已安装 LPK → 改写镜像引用 → 重新打包 → 一次性 token 提供文件 → InstallLPK 覆盖安装
+```
+
+- 后端：Go 1.27，`CGO_ENABLED=0` 静态二进制，只使用官方 [`gitee.com/linakesi/lzc-sdk/lang/go`](https://gitee.com/linakesi/lzc-sdk)。
+- 前端：Solid 2.0 + TypeScript + Vite，构建后 `go:embed` 进二进制，由同一个 8080 端口提供。
+- 存储：`modernc.org/sqlite`（纯 Go，无 CGO）。
+- 默认只检测（dry-run），安装必须由管理员逐次批准。
+
+## 界面
+
+| 概览 | 应用 |
+| --- | --- |
+| ![概览](screenshots/overview.png) | ![应用](screenshots/apps.png) |
+
+| 上游源与版本来源 | 安装中（平台任务进度） |
+| --- | --- |
+| ![上游源](screenshots/source.png) | ![安装中](screenshots/installing.png) |
+
+| 安装完成 | 设置 |
+| --- | --- |
+| ![完成](screenshots/done.png) | ![设置](screenshots/settings.png) |
+
+> 截图来自内置演示模式（合成数据），不含真实应用信息。
+
+## 功能
+
+| 能力 | 说明 |
+| --- | --- |
+| 应用清单 | `QueryApplication` + `/lpks/<appid>.lpk`，识别 V1/V2 zip/tar |
+| 支持性判定 | 无本地 LPK、内嵌镜像、模板化镜像、多实例、更新器自身 |
+| 追踪选择 | 逐应用开关，新应用默认不追踪；只有开启的应用参与定时检查 |
+| 上游镜像覆盖 | 商店缓存镜像（`registry.lazycat.cloud`）可指定官方上游，检测走镜像、写回 LPK |
+| 镜像追踪 | 逐服务策略：`digest` / `semver` / `regex` / `pinned` |
+| 镜像源映射 | `docker.io → docker.1ms.run`、`ghcr.io → ghcr.nju.edu.cn`，只改写 registry，保留仓库路径 |
+| 候选与 diff | 旧引用 → 新引用、digest、major 跳变、风险级别 |
+| LPK 重打包 | 保留容器格式、注释、引号、条目顺序与权限；默认版本取版本来源镜像的 Docker tag（如 `1.5.2`） |
+| 安装 | 一次性 token + 15 分钟 TTL 的包下载地址，`InstallLPK{wait_unit_done:false}`，轮询 `QueryPendingTask` |
+| 校验 | 安装后 `QueryApplication` + 重读 `/lpks/<pkgid>.lpk` 校验镜像引用 |
+| 回滚 | 安装前保留旧包，手动触发「回滚」，不自动回滚 |
+| 审计 / 历史 | SQLite，记录操作者、动作、目标、结果 |
+| 通知 | `user.notify` 为可选权限（预留） |
+
+## 目录
+
+```
+.
+├── package.yml            # LPK V2 元数据、权限、admin_only
+├── lzc-manifest.yml       # upstream + backend_launch_command
+├── lzc-build.yml          # buildscript / contentdir / compose_override
+├── build.sh               # 构建前端 + 双架构 Go 二进制 → content/
+├── run.sh                 # 架构选择与启动
+├── icon.png
+├── src/                   # Solid 2.0 SPA（页面、路由、API 客户端）
+└── backend/
+    ├── cmd/updater/       # main
+    └── internal/
+        ├── config/        # flag/env、路径
+        ├── platform/      # 官方 lzc-sdk 网关 + mock provider
+        ├── inventory/     # 应用与 LPK 扫描、支持性判定
+        ├── registry/      # OCI v2 客户端、tag 策略、镜像源
+        ├── lpk/           # 格式识别、YAML 定点改写、重打包、校验
+        ├── engine/        # 调度、候选、构建、安装、校验、回滚
+        ├── store/         # SQLite schema 与 CRUD
+        ├── httpapi/       # REST、SSE、鉴权、一次性包下载
+        ├── pkgserve/      # 一次性 token 文件服务
+        └── web/           # go:embed 前端产物
+```
+
+## 构建
+
+前置：Go 1.27+、bun 1.2+、`lzc-cli` 2.0+（仅打包 LPK 时需要）。
+
+```bash
+sh build.sh
+```
+
+产物：
+
+- `content/updater-linux-amd64`、`content/updater-linux-arm64`
+- `content/run.sh`
+
+`build.sh` 会先 `bun run build`，把 `dist/client` 复制进 `backend/internal/web/dist`，再嵌入二进制；如果仍是占位 `index.html` 会拒绝打包。
+
+打包并安装（需要有 `lzc-cli` 2.0+ 与已登录的微服客户端）：
+
+```bash
+lzc-cli project lint
+lzc-cli project release -o watchtower-0.2.0.lpk
+lzc-cli app install watchtower-0.2.0.lpk
+```
+
+> lzc-cli 2.0.9 没有 `project build`，发布包使用 `project release`。安装前如提示公钥未受信，按 CLI 输出的 `https://dev.<box>/auth?key=...` 用微服管理员账号授权一次。
+
+## 运行
+
+### 演示模式（无需懒猫环境）
+
+```bash
+./content/updater-linux-amd64 -demo \
+  -data /tmp/watchtower \
+  -lpks /tmp/watchtower/lpks \
+  -addr 127.0.0.1:8080
+```
+
+打开 <http://127.0.0.1:8080>。演示模式会生成 8 个合成应用（含模板化、内嵌镜像、多实例、自身等不支持样例）、候选更新与历史，并用 mock provider 模拟安装进度；`dry_run` 默认开启，可在「设置」里关闭后完整走一遍批准 → 构建 → 安装 → 校验。
+
+### 真实环境
+
+平台通过 `lzc-manifest.yml` 的 `application.background_task: true` 与 `backend_launch_command: /lzcapp/pkg/content/run.sh` 启动，环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `UPDATER_ADDR` | `0.0.0.0:8080` | 监听地址 |
+| `UPDATER_STATE_DIR` | `/lzcapp/var` | SQLite、构建产物、保留包 |
+| `UPDATER_LPK_DIR` | `/lpks` | 已安装 LPK 只读目录 |
+| `UPDATER_PKGM_RUN` | `/pkgm-run` | 平台 run 目录兜底 |
+| `UPDATER_DRY_RUN` | 开启 | 设为 `0` 才允许安装 |
+| `UPDATER_ADMIN_UID` | 空 | 后台安装使用的管理员 UID |
+
+网关连接失败会明确报错（socket/证书不可用），不会静默重试。
+
+查看运行状态与日志：
+
+```bash
+lzc-cli app status cloud.lazycat.app.watchtower
+lzc-docker ps | grep watchtower
+lzc-docker logs --tail 100 cloudlazycatappwatchtower-app-1
+```
+
+> lzc-cli 2.0.9 的 `app log` 是未实现的占位命令（固定返回 `not yet realized`），请使用 `lzc-docker logs`。
+
+## 为商店缓存镜像指定上游
+
+商店应用常见形态是 `registry.lazycat.cloud/<owner>/<repo>:<hash>`，它的 tag 是缓存摘要，无法直接判断上游版本。在「应用 → 应用详情 → 镜像追踪」中为该镜像填写官方上游即可：
+
+1. 输入 `docker.io/linuxserver/transmission`（或 `ghcr.io/owner/repo`），点「保存源」。
+2. 保存后应用自动变为「支持」并加入追踪；检测源保存官方地址 `docker.io/linuxserver/transmission`，运行时按镜像源映射，写回镜像默认也是镜像站地址。
+3. 若不想经过镜像站，可在同一输入框填写带 tag 的写入地址，或直接改「策略」。
+4. 「版本来源」单选决定应用版本取哪个镜像的 Docker tag（默认自动选与应用同名、版本号最完整的镜像）。
+
+API 等价操作：
+
+```bash
+curl -X PUT https://<box>/api/apps/<pkgId>/images/<id> \
+  -H 'X-HC-User-ID: <uid>' -H 'X-HC-User-Role: ADMIN' -H 'X-Updater-Request: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"upstreamRef":"docker.io/linuxserver/transmission"}'
+
+curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
+  -H 'X-Updater-Request: 1' -H 'Content-Type: application/json' \
+  -d '{"enabled":true}'
+```
+
+上游设置会以 `source_override` 落库，后续 LPK 重新扫描不会覆盖；`registry.lazycat.cloud` 且未配置上游的镜像保持 `no_upstream`，不会误报更新。
+
+## 验证状态
+
+在一台真实懒猫微服（`lzc-cli 2.0.9`，lzcos ≥ 1.5.0）上完成过以下验证：
+
+- `project lint` 与 `lpk lint` 无警告；打包结果为 tar / LPK v2 / `images: none`，`app install` 成功，容器 `running (healthy)`。
+- 启动日志：`platform gateway ok`、`lpks visible path=/lpks`、`initial inventory ok apps=63`。
+- 清单：63 个已装应用中 14 个支持、24 个 `no_upstream`、10 个多实例、11 个无本地 LPK、3 个内嵌镜像、1 个自身，0 个解析失败（含带 Go template 的真实 manifest）。
+- 为 `registry.lazycat.cloud/...` 镜像指定官方上游后应用自动变为支持，检查结果 `UP_TO_DATE`；同版本缓存摘要不会被误报为更新。
+- 只检查已追踪的应用：开启 2 个后 `POST /api/check` 返回 `{"checked":2}`。
+- 版本跟随 Docker tag：候选 `1.4.0 → 1.5.2`，dry-run 重打包后 `package.yml` 与 `manifest.yml` 版本均为 `1.5.2`。
+- LPK 覆盖安装后 `/lzcapp/var` 中的候选与审计保留。
+- 全程 `dry_run=true`，未执行真实应用升级。
+
+## HTTP API
+
+除 `/pkg/{token}/{name}.lpk` 外全部要求管理员身份（`X-HC-User-ID` + `X-HC-User-Role: ADMIN`）；写请求还要求 `X-Updater-Request: 1` 且同源。演示模式跳过鉴权。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/healthz` | 版本、DB、网关、provider、dry-run |
+| GET | `/api/me` | uid、role、安装权限 |
+| GET | `/api/apps` | 应用 + 支持性 + 候选 |
+| POST | `/api/apps/refresh` | 重新扫描 |
+| GET | `/api/apps/{pkgId}` | 应用、镜像、更新 |
+| PATCH | `/api/apps/{pkgId}/tracking` | 启用/关闭追踪 |
+| PUT | `/api/apps/{pkgId}/images/{id}` | 策略、上游源 `upstreamRef`、拉取源、版本来源 `versionSource` |
+| POST | `/api/apps/{pkgId}/check` | 立即检查 |
+| POST | `/api/check` | 全部检查 |
+| GET | `/api/updates?state=` | 候选列表 |
+| GET | `/api/updates/{id}/diff` | 变更、风险、任务 |
+| POST | `/api/updates/{id}/approve|apply|cancel|retry|rollback` | 动作 |
+| GET | `/api/updates/{id}/lpk` | 下载已构建包 |
+| GET | `/api/tasks/{id}` | 平台任务快照 |
+| GET | `/api/events` | SSE |
+| GET | `/api/history` / `/api/audit` | 历史与审计 |
+| GET/PUT | `/api/settings` | dry-run、版本策略、管理员、镜像源 |
+| POST | `/api/setup/verify` | 网关、`/lpks`、管理员自检 |
+| GET | `/pkg/{token}/{name}.lpk` | 平台下载用，一次性 token |
+
+## LPK 重打包
+
+- 按**内容**识别格式（zip / tar × 有无 `package.yml`），保持输入容器格式。
+- 只改写 `application.image`、`services.<name>.image`、`compose.override.yml` 的 `services.*.image`，以及 V2 `package.yml` 顶层 `version`。
+- 改写基于 `yaml.v3` 的节点行列号，在原始文本上定点替换标量，保留注释、引号与缩进；模板 `{{ ... }}` 与 `embed:` 直接判定不可编辑。
+- 拒绝 `..`、绝对路径、重复条目；限制 2 GiB / 单 manifest 4 MiB / 10000 条目。
+- tar 归一化 uid/gid、uname/gname、mtime，保证可复现；zip 保持条目顺序。
+- 构建后重新解析产物并校验：包 id、版本、镜像引用仍存在、条目数不变。
+
+## 安全
+
+- 管理接口：平台 Header + 管理员角色；无 Header 403。
+- 写请求：`Origin` / `Sec-Fetch-Site` + 自定义头，无 CORS。
+- 包下载：32 字节随机 token，只存内存，TTL 15 分钟，最多 5 次，精确路径。
+- 凭据按 host 隔离，不跨 host 复用；日志不记录 token / 密码。
+- `/lpks`、`/pkgm-run` 只读挂载；安装必须管理员确认。
+- 默认排除自身 `cloud.lazycat.app.watchtower`。
+
+## 尚未验证（Phase 0）
+
+以下取决于目标 lzcos 版本与平台行为，代码中已留出开关，但未在真实微服上验证：
+
+1. 同包同版本覆盖安装是否真的重装；`+upd.N` 是否被接受。
+2. 平台是否接受剥离签名的重打包包。
+3. 后台定时调用 `InstallLPK` 时，保存的管理员 UID 是否具备安装权限。
+4. `compose_override` 挂载 `/lzcsys/...` 的兼容性；官方明确提示该路径布局可能变化，商店审核可能要求说明。
+5. 镜像 tag 改写后平台是否必定重新拉取镜像。
+
+## 规范校准
+
+- 目标：lzcos `1.5.0`、lzc-cli `2.0.0`（`package.yml` 声明的最低版本）。
+- `package.yml` 的 `admin_only` / `min_os_version` / `locales` / `permissions`（含 `compose.override`），`lzc-manifest.yml` 的 `application.upstreams[].backend_launch_command` / `environment`，`lzc-build.yml` 的 `buildscript` / `contentdir` / `pkgout` / `icon` / `compose_override` 均已按官方文档核对。
+- 打包使用 LPK V2 命名 `lzc-manifest.yml`（V1 为 `manifest.yml`）。
+
+## 测试
+
+```bash
+make test    # go test ./...
+make lint    # oxlint + tsc --noEmit
+make build   # 前端 + 双架构二进制
+```
+
+演示模式也可以在 `make demo` 后打开 <http://127.0.0.1:8080>。
+
+## License
+
+MIT
