@@ -175,11 +175,10 @@ export function AppShell(props: { children: JSX.Element }) {
               <Button
                 data-size="sm"
                 data-variant="ghost"
-                aria-label={isFullscreen() ? '退出全屏' : '进入全屏'}
                 onClick={toggleFullscreen}
               >
                 <Icon name="fullscreen" size={14} />
-                {isFullscreen() ? '退出全屏' : '全屏视图'}
+                <span>{isFullscreen() ? '退出全屏' : '全屏视图'}</span>
               </Button>
             </div>
           </div>

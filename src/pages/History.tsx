@@ -106,7 +106,7 @@ export default function History() {
                       aria-label={`查看历史详情 ${u.title || pkgShort(u.pkgId)} ${u.toVersion}`}
                       onClick={() => navigate(`/updates/${u.id}`)}
                     >
-                      详情
+                      <span>详情</span>
                       <Icon name="arrow" size={14} />
                     </Button>
                   </td>

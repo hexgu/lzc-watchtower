@@ -306,7 +306,7 @@ export default function AppDetail(props: { id: string }) {
                                       onClick={() => saveSource(im)}
                                     >
                                       <Icon name="download" size={13} />
-                                      保存
+                                      <span>保存</span>
                                     </Button>
                                   </div>
                                   <Show when={im.checkRepo} fallback={<div class="wt-cell-sub" style={{ color: 'var(--wt-warn)' }}>需要配置上游镜像</div>}>
@@ -353,7 +353,7 @@ export default function AppDetail(props: { id: string }) {
                                   >
                                     <RadioIndicator />
                                   </Radio>
-                                  <span style={{ 'font-size': '0.8125rem' }}>
+                                  <span class="wt-nowrap" style={{ 'font-size': '0.8125rem' }}>
                                     {im.versionSource ? '主版本' : '设为'}
                                   </span>
                                 </label>
@@ -468,7 +468,7 @@ export default function AppDetail(props: { id: string }) {
                                   aria-label={`查看更新记录 ${u.id}`}
                                   onClick={() => navigate(`/updates/${u.id}`)}
                                 >
-                                  详情
+                                  <span>详情</span>
                                   <Icon name="arrow" size={14} />
                                 </Button>
                               </td>

@@ -88,7 +88,7 @@ export default function Apps() {
           <div class="wt-topbar-sub">已安装应用、镜像追踪开关、支持性诊断与快捷启动</div>
         </div>
         <div class="wt-actions">
-          <div style={{ 'min-inline-size': 'min(100%, 260px)' }}>
+          <div class="wt-search-box">
             <InputGroup>
               <Icon name="search" size={15} />
               <Input
@@ -163,14 +163,16 @@ export default function Apps() {
                       <div class="wt-row">
                         <AppAvatar title={name()} icon={a.icon} pkgId={a.pkgId} />
                         <div style={{ 'min-inline-size': 0 }}>
-                          <Button
-                            data-variant="ghost"
-                            data-size="sm"
-                            style={{ padding: '0 0.25rem', 'justify-content': 'flex-start', 'font-weight': 650 }}
-                            onClick={() => navigate(`/apps/${a.pkgId}`)}
+                          <a
+                            class="wt-row-link"
+                            href={`#/apps/${a.pkgId}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigate(`/apps/${a.pkgId}`);
+                            }}
                           >
                             {name()}
-                          </Button>
+                          </a>
                           <div class="wt-cell-sub">{pkgShort(a.pkgId)}</div>
                         </div>
                       </div>
@@ -199,7 +201,7 @@ export default function Apps() {
                         </Switch>
                       </Show>
                       <Show when={a.needsSource > 0}>
-                        <div class="wt-cell-sub" style={{ color: 'var(--wt-warn)', 'margin-top': '0.2rem' }}>
+                        <div class="wt-cell-sub wt-nowrap" style={{ color: 'var(--wt-warn)', 'margin-top': '0.2rem' }}>
                           {a.needsSource} 个待配置源
                         </div>
                       </Show>
@@ -239,7 +241,7 @@ export default function Apps() {
                           onClick={() => checkOne(a)}
                         >
                           <Icon name="check" size={14} />
-                          检查
+                          <span>检查</span>
                         </Button>
                         <Menu
                           onAction={(action) => {

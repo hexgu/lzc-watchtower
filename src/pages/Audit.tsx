@@ -44,7 +44,7 @@ export default function Audit() {
           <div class="wt-topbar-sub">谁在什么时候对哪个应用或配置执行了什么操作</div>
         </div>
         <div class="wt-actions">
-          <div style={{ 'min-inline-size': 'min(100%, 240px)' }}>
+          <div class="wt-search-box">
             <InputGroup>
               <Icon name="search" size={15} />
               <Input
