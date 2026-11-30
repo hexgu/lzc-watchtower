@@ -78,11 +78,24 @@ export async function safeAsync<T>(fn: (() => Promise<T>) | undefined, fallback:
   }
 }
 
-export const isIosWebShell = (): boolean => isBrowser() && safeCall(() => base.isIosWebShell(), false);
-export const isAndroidWebShell = (): boolean => isBrowser() && safeCall(() => base.isAndroidWebShell(), false);
-export const isPCWebShell = (): boolean => isBrowser() && safeCall(() => base.isPCWebShell(), false);
-export const isHarmonyWebShell = (): boolean => isBrowser() && safeCall(() => base.isHarmonyWebShell(), false);
-export const isTvOsWebShell = (): boolean => isBrowser() && safeCall(() => base.isTvOsWebShell(), false);
+const resolveBase = () => {
+  let candidate: unknown = base;
+  for (let i = 0; i < 2; i += 1) {
+    if (candidate && typeof (candidate as { isIosWebShell?: unknown }).isIosWebShell === 'function') {
+      return candidate as typeof base;
+    }
+    candidate = (candidate as { default?: unknown } | undefined)?.default;
+  }
+  return base;
+};
+
+export const isIosWebShell = (): boolean => isBrowser() && safeCall(() => resolveBase().isIosWebShell?.() ?? false, false);
+export const isAndroidWebShell = (): boolean =>
+  isBrowser() && safeCall(() => resolveBase().isAndroidWebShell?.() ?? false, false);
+export const isPCWebShell = (): boolean => isBrowser() && safeCall(() => resolveBase().isPCWebShell?.() ?? false, false);
+export const isHarmonyWebShell = (): boolean =>
+  isBrowser() && safeCall(() => resolveBase().isHarmonyWebShell?.() ?? false, false);
+export const isTvOsWebShell = (): boolean => isBrowser() && safeCall(() => resolveBase().isTvOsWebShell?.() ?? false, false);
 export const isClientWebShell = (): boolean =>
   isBrowser() &&
   (isIosWebShell() || isAndroidWebShell() || isPCWebShell() || isHarmonyWebShell() || isTvOsWebShell());
