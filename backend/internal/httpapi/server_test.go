@@ -23,8 +23,14 @@ import (
 
 func testServer(t *testing.T, demo bool) *httptest.Server {
 	t.Helper()
+	return testServerGitHub(t, demo, "")
+}
+
+func testServerGitHub(t *testing.T, demo bool, githubAPI string) *httptest.Server {
+	t.Helper()
 	dir := t.TempDir()
-	cfg := &config.Config{StateDir: dir, LPKDir: filepath.Join(dir, "lpks"), CheckInterval: time.Hour, DryRun: true, Demo: demo}
+	cfg := &config.Config{StateDir: dir, LPKDir: filepath.Join(dir, "lpks"), CheckInterval: time.Hour,
+		DryRun: true, Demo: demo, GitHubAPI: githubAPI}
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}

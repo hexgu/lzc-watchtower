@@ -19,6 +19,7 @@ import (
 	"github.com/hexgu/lzc-watchtower/internal/pkgserve"
 	"github.com/hexgu/lzc-watchtower/internal/platform"
 	"github.com/hexgu/lzc-watchtower/internal/registry"
+	"github.com/hexgu/lzc-watchtower/internal/release"
 	"github.com/hexgu/lzc-watchtower/internal/store"
 	"github.com/hexgu/lzc-watchtower/internal/web"
 )
@@ -51,6 +52,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/apps/{pkgId}/tracking", s.handleTracking)
 	mux.HandleFunc("PUT /api/apps/{pkgId}/images/{id}", s.handleImage)
 	mux.HandleFunc("POST /api/apps/{pkgId}/check", s.handleCheck)
+	mux.HandleFunc("GET /api/apps/{pkgId}/release-notes", s.handleReleaseNotes)
+	mux.HandleFunc("PUT /api/apps/{pkgId}/release-source", s.handleReleaseSource)
 
 	mux.HandleFunc("GET /api/updates", s.handleUpdates)
 	mux.HandleFunc("GET /api/updates/{id}/diff", s.handleDiff)
@@ -245,7 +248,74 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 			ups = append(ups, u)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"app": app, "images": imgs, "updates": ups})
+	repo, source := engine.ReleaseSource(app)
+	writeJSON(w, 200, map[string]any{
+		"app": app, "images": imgs, "updates": ups,
+		"release": map[string]any{"repo": repo, "source": source},
+	})
+}
+
+// handleReleaseNotes returns the GitHub release notes for one app version. The
+// upstream failure is reported in the payload's status, not as an HTTP error,
+// so the UI can still render the reason and the quota state.
+func (s *Server) handleReleaseNotes(w http.ResponseWriter, r *http.Request) {
+	pkgID := r.PathValue("pkgId")
+	version := r.URL.Query().Get("version")
+	if version == "" {
+		app, err := s.st.GetApp(pkgID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if app == nil {
+			writeErr(w, 404, "unknown app")
+			return
+		}
+		version = app.Version
+	}
+	notes, err := s.eng.ReleaseNotes(r.Context(), pkgID, version)
+	if err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, 200, notes)
+}
+
+// handleReleaseSource stores the operator-chosen GitHub repo; "" clears it and
+// falls back to the package.yml homepage.
+func (s *Server) handleReleaseSource(w http.ResponseWriter, r *http.Request) {
+	pkgID := r.PathValue("pkgId")
+	var body struct {
+		Repo string `json:"repo"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	repo := ""
+	if strings.TrimSpace(body.Repo) != "" {
+		normalized, ok := release.ParseGitHubRepo(body.Repo)
+		if !ok {
+			writeErr(w, 400, "不是有效的 GitHub 仓库，请填写 owner/repo 或 github.com 链接")
+			return
+		}
+		repo = normalized
+	}
+	app, err := s.st.GetApp(pkgID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if app == nil {
+		writeErr(w, 404, "unknown app")
+		return
+	}
+	if err := s.eng.SetReleaseRepo(pkgID, repo); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.st.AddAudit(model.Audit{ActorUID: s.actor(r), Action: "release_source", Target: pkgID, DetailJSON: repo})
+	writeJSON(w, 200, map[string]any{"ok": true, "repo": repo})
 }
 
 func (s *Server) handleTracking(w http.ResponseWriter, r *http.Request) {
@@ -565,14 +635,15 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	cfg := s.eng.PublicRegistryConfig()
 	writeJSON(w, 200, map[string]any{
-		"adminUid":      s.eng.OperatorUID(),
-		"dryRun":        s.eng.DryRun(),
-		"versionPolicy": s.eng.VersionPolicy(),
-		"checkInterval": s.cfg.CheckInterval.String(),
-		"registry":      cfg,
-		"provider":      s.prov.Kind(),
-		"demo":          s.cfg.Demo,
-		"version":       s.cfg.Version,
+		"adminUid":       s.eng.OperatorUID(),
+		"dryRun":         s.eng.DryRun(),
+		"versionPolicy":  s.eng.VersionPolicy(),
+		"checkInterval":  s.cfg.CheckInterval.String(),
+		"registry":       cfg,
+		"githubTokenSet": s.eng.GitHubTokenSet(),
+		"provider":       s.prov.Kind(),
+		"demo":           s.cfg.Demo,
+		"version":        s.cfg.Version,
 	})
 }
 
@@ -582,6 +653,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		DryRun        *bool                    `json:"dryRun"`
 		VersionPolicy *string                  `json:"versionPolicy"`
 		Registry      *registry.RegistryConfig `json:"registry"`
+		GitHubToken   *string                  `json:"githubToken"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, 400, err.Error())
@@ -598,6 +670,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Registry != nil {
 		if err := s.eng.SetRegistryConfig(*body.Registry); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if body.GitHubToken != nil {
+		if err := s.eng.SetGitHubToken(*body.GitHubToken); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

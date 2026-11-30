@@ -43,6 +43,8 @@ export default function Settings() {
   const [dryRun, setDryRun] = createSignal(true);
   const [policy, setPolicy] = createSignal('follow_tag');
   const [admin, setAdmin] = createSignal('');
+  const [githubToken, setGithubToken] = createSignal('');
+  const [githubTokenSet, setGithubTokenSet] = createSignal(false);
   const [mirrors, setMirrors] = createSignal<{ from: string; to: string; enabled: boolean }[]>([]);
   const [fallback, setFallback] = createSignal(false);
   const [busy, setBusy] = createSignal('');
@@ -59,6 +61,7 @@ export default function Settings() {
       setDryRun(d.dryRun ?? true);
       setPolicy(d.versionPolicy ?? 'follow_tag');
       setAdmin(d.adminUid ?? '');
+      setGithubTokenSet(Boolean(d.githubTokenSet));
       setMirrors((d.registry?.mirrors ?? []).map((m) => ({ ...m })));
       setFallback(Boolean(d.registry?.fallbackToUpstream));
     },
@@ -77,6 +80,16 @@ export default function Settings() {
     } finally {
       setBusy('');
     }
+  };
+
+  const saveGitHubToken = async (clear = false) => {
+    const token = clear ? '' : githubToken().trim();
+    if (!clear && !token) {
+      setErr('请先填写 GitHub Token');
+      return;
+    }
+    await save({ githubToken: token }, 'github-token', clear ? '已清除 GitHub Token' : 'GitHub Token 已加密保存');
+    setGithubToken('');
   };
 
   const toggleDryRun = async (next: boolean) => {
@@ -245,6 +258,35 @@ export default function Settings() {
                   </Button>
                 </div>
                 <FieldDescription>后台定时任务使用该 UID 调用平台 API；首次访问自动记录。</FieldDescription>
+              </Field>
+
+              <Field>
+                <FieldLabel>GitHub API Token（可选，提高 Release 限额）</FieldLabel>
+                <div class="wt-row wt-wrap">
+                  <Input
+                    type="password"
+                    class="mono"
+                    placeholder={githubTokenSet() ? '已配置；输入新 Token 可覆盖' : 'ghp_… 或 github_pat_…'}
+                    value={githubToken()}
+                    onValueChange={(v) => setGithubToken(v)}
+                    style={{ flex: 1, 'min-inline-size': '220px' }}
+                  />
+                  <Button disabled={busy() !== ''} onClick={() => void saveGitHubToken()}>
+                    保存 Token
+                  </Button>
+                  <Show when={githubTokenSet()}>
+                    <Button data-variant="ghost" disabled={busy() !== ''} onClick={() => void saveGitHubToken(true)}>
+                      清除
+                    </Button>
+                  </Show>
+                </div>
+                <FieldDescription>
+                  未配置时使用 GitHub 匿名额度（60 次/小时，按出口 IP 计算）；配置后 5000 次/小时。Token
+                  加密保存在本机数据库，只发给 api.github.com。
+                </FieldDescription>
+                <StatusPill tone={githubTokenSet() ? 'ok' : 'muted'}>
+                  {githubTokenSet() ? '已配置 Token' : '未配置 Token（匿名额度）'}
+                </StatusPill>
               </Field>
             </FieldGroup>
 

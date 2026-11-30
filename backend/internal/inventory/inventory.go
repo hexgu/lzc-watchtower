@@ -81,6 +81,7 @@ func Scan(ctx context.Context, p platform.Provider, uid string, opts Options) (*
 		}
 		app.Format = string(pkg.Format)
 		app.Signed = hasSignature(pkg)
+		app.Homepage = pkg.Homepage()
 		imgs, reason := buildImages(app.PkgID, pkg, opts.Registry)
 		if info.MultiInstance {
 			reason = "multi_instance"

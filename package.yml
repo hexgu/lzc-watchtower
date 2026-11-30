@@ -1,5 +1,5 @@
 package: cloud.lazycat.app.watchtower
-version: "0.3.4"
+version: "0.3.5"
 name: 懒猫 Watchtower
 description: 检查已安装应用的镜像更新，重打包 LPK，并通过平台 InstallLPK 覆盖安装。
 author: hexgu

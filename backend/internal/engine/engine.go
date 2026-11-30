@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/hexgu/lzc-watchtower/internal/pkgserve"
 	"github.com/hexgu/lzc-watchtower/internal/platform"
 	"github.com/hexgu/lzc-watchtower/internal/registry"
+	"github.com/hexgu/lzc-watchtower/internal/release"
 	"github.com/hexgu/lzc-watchtower/internal/secret"
 	"github.com/hexgu/lzc-watchtower/internal/store"
 )
@@ -37,16 +39,18 @@ const (
 	KeyAutoApply     = "auto_apply"
 	KeyVersionPolicy = "version_policy"
 	KeyRegistryCfg   = "registry_config"
+	KeyGitHubToken   = "github_token"
 )
 
 // Engine coordinates inventory, checks and installs.
 type Engine struct {
-	cfg  *config.Config
-	st   *store.Store
-	prov platform.Provider
-	hub  *Hub
-	pkgs *pkgserve.Registry
-	reg  *registry.Client
+	cfg      *config.Config
+	st       *store.Store
+	prov     platform.Provider
+	hub      *Hub
+	pkgs     *pkgserve.Registry
+	reg      *registry.Client
+	releases *release.Client
 
 	regCfg   registry.RegistryConfig
 	regCfgMu sync.RWMutex
@@ -62,9 +66,78 @@ func New(cfg *config.Config, st *store.Store, prov platform.Provider, hub *Hub, 
 	if err != nil {
 		return nil, fmt.Errorf("open secret key: %w", err)
 	}
-	e := &Engine{cfg: cfg, st: st, prov: prov, hub: hub, pkgs: pkgs, box: box, installSem: make(chan struct{}, 1)}
+	e := &Engine{cfg: cfg, st: st, prov: prov, hub: hub, pkgs: pkgs, box: box, installSem: make(chan struct{}, 1),
+		releases: release.NewClient(cfg.GitHubAPI)}
 	e.reloadRegistry()
+	e.releases.SetToken(e.githubToken())
 	return e, nil
+}
+
+func (e *Engine) githubToken() string {
+	raw, _ := e.st.GetSetting(KeyGitHubToken)
+	if raw == "" {
+		return ""
+	}
+	if plain, err := e.box.Decrypt(raw); err == nil {
+		return strings.TrimSpace(string(plain))
+	}
+	return strings.TrimSpace(raw)
+}
+
+// SetGitHubToken persists the GitHub API token encrypted; "" removes it.
+func (e *Engine) SetGitHubToken(token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		if err := e.st.SetSetting(KeyGitHubToken, ""); err != nil {
+			return err
+		}
+		e.releases.SetToken("")
+		return nil
+	}
+	enc, err := e.box.Encrypt([]byte(token))
+	if err != nil {
+		return err
+	}
+	if err := e.st.SetSetting(KeyGitHubToken, enc); err != nil {
+		return err
+	}
+	e.releases.SetToken(token)
+	return nil
+}
+
+// GitHubTokenSet reports whether a token is configured, never the token.
+func (e *Engine) GitHubTokenSet() bool { return e.releases.HasToken() }
+
+// SetReleaseRepo stores the operator-chosen GitHub repo for an app.
+func (e *Engine) SetReleaseRepo(pkgID, repo string) error {
+	return e.st.SetAppReleaseRepo(pkgID, repo)
+}
+
+// ReleaseSource resolves which repo supplies an app's release notes.
+func ReleaseSource(app *model.App) (repo, source string) {
+	if app == nil {
+		return "", "none"
+	}
+	if app.ReleaseRepo != "" {
+		return app.ReleaseRepo, "manual"
+	}
+	if repo, ok := release.ParseGitHubRepo(app.Homepage); ok {
+		return repo, "homepage"
+	}
+	return "", "none"
+}
+
+// ReleaseNotes returns the GitHub release notes for one app version.
+func (e *Engine) ReleaseNotes(ctx context.Context, pkgID, version string) (*release.Notes, error) {
+	app, err := e.st.GetApp(pkgID)
+	if err != nil {
+		return nil, err
+	}
+	if app == nil {
+		return nil, fmt.Errorf("unknown app %s", pkgID)
+	}
+	repo, source := ReleaseSource(app)
+	return release.NotesFor(ctx, e.releases, repo, source, app.Homepage, version), nil
 }
 
 func (e *Engine) reloadRegistry() {
@@ -319,7 +392,8 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 	}
 	e.st.UpsertApp(model.App{PkgID: app.PkgID, Version: app.Version, OwnerUID: app.OwnerUID, Title: app.Title,
 		Icon: app.Icon, DeployID: app.DeployID, MultiInstance: app.MultiInstance, Subdomain: app.Subdomain,
-		Domain: app.Domain, LPKPath: app.LPKPath, LPKSHA256: app.LPKSHA256, Format: app.Format, Signed: app.Signed,
+		Domain: app.Domain, Homepage: app.Homepage, ReleaseRepo: app.ReleaseRepo, LPKPath: app.LPKPath,
+		LPKSHA256: app.LPKSHA256, Format: app.Format, Signed: app.Signed,
 		Supported: app.Supported, UnsupportedReason: app.UnsupportedReason, LastSeenAt: app.LastSeenAt,
 		LastCheckAt: now, NextCheckAt: now + int64(e.cfg.CheckInterval.Seconds())})
 

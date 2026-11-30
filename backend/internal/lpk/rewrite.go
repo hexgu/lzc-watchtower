@@ -102,6 +102,30 @@ func (p *Package) PkgID() (string, error) {
 	return "", nil
 }
 
+// Homepage returns the package.yml homepage URL, or "" for V1 packages and
+// packages that do not declare one.
+func (p *Package) Homepage() string {
+	if !p.IsV2() {
+		return ""
+	}
+	data, ok := p.File("package.yml")
+	if !ok {
+		return ""
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(maskTemplates(data), &doc); err != nil {
+		return ""
+	}
+	root := rootMapping(&doc)
+	if root == nil {
+		return ""
+	}
+	if v := mappingScalar(root, "homepage"); v != nil {
+		return strings.TrimSpace(v.Value)
+	}
+	return ""
+}
+
 // ImageUpdate asks to rewrite one image reference.
 type ImageUpdate struct {
 	Path     string

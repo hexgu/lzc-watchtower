@@ -22,6 +22,10 @@ type Config struct {
 	// AdminUID is the saved operator used for background install calls.
 	AdminUID string
 
+	// GitHubAPI is the release-notes endpoint (api.github.com unless a test or
+	// a mirror overrides it).
+	GitHubAPI string
+
 	CheckInterval time.Duration
 	DryRun        bool
 }
@@ -36,6 +40,7 @@ func Load(version string) (*Config, error) {
 	flag.StringVar(&c.PkgmRun, "pkgm-run", env("UPDATER_PKGM_RUN", "/pkgm-run"), "platform run directory")
 	flag.BoolVar(&c.Demo, "demo", env("UPDATER_DEMO", "") == "1", "serve seed data for local preview")
 	flag.StringVar(&c.AdminUID, "admin-uid", env("UPDATER_ADMIN_UID", ""), "operator uid for background installs")
+	flag.StringVar(&c.GitHubAPI, "github-api", env("UPDATER_GITHUB_API", "https://api.github.com"), "GitHub API base URL for release notes")
 	flag.DurationVar(&c.CheckInterval, "check-interval", 6*time.Hour, "scheduled check interval")
 	flag.BoolVar(&c.DryRun, "dry-run", env("UPDATER_DRY_RUN", "") != "0", "detect only, never install")
 	flag.Parse()

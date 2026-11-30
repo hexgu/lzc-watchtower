@@ -216,3 +216,40 @@ func TestMaskTemplatesPreservesShape(t *testing.T) {
 		t.Fatal("standalone action should become a comment")
 	}
 }
+
+func TestHomepage(t *testing.T) {
+	data := tarFixture(map[string]string{
+		"package.yml":      "package: cloud.lazycat.app.demo\nversion: \"1.0.0\"\nname: Demo\nhomepage: https://github.com/owner/repo\n",
+		"lzc-manifest.yml": demoManifest,
+	})
+	p, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Homepage(); got != "https://github.com/owner/repo" {
+		t.Fatalf("homepage = %q", got)
+	}
+
+	noHome := tarFixture(map[string]string{
+		"package.yml":      demoPackage,
+		"lzc-manifest.yml": demoManifest,
+	})
+	p2, _ := Parse(noHome)
+	if got := p2.Homepage(); got != "" {
+		t.Fatalf("homepage = %q, want empty", got)
+	}
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	body := []byte(demoManifest)
+	_ = tw.WriteHeader(&tar.Header{Name: "manifest.yml", Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+	tw.Write(body)
+	tw.Close()
+	p3, err := Parse(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p3.Homepage(); got != "" {
+		t.Fatalf("v1 homepage = %q, want empty", got)
+	}
+}

@@ -283,3 +283,36 @@ func TestRescanKeepsDigestForSameRef(t *testing.T) {
 		t.Fatalf("digest kept for a new ref: %q", imgs[0].CurrentDigest)
 	}
 }
+
+func TestHomepageAndReleaseRepo(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.UpsertApp(model.App{PkgID: pkg, Version: "1.0.0", Homepage: "https://github.com/o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAppReleaseRepo(pkg, "other/repo"); err != nil {
+		t.Fatal(err)
+	}
+	// A rescan carries the homepage but must not clear the manual override.
+	if err := s.UpsertApp(model.App{PkgID: pkg, Version: "1.0.1", Homepage: "https://github.com/o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.GetApp(pkg)
+	if err != nil || app == nil {
+		t.Fatalf("app=%v err=%v", app, err)
+	}
+	if app.Homepage != "https://github.com/o/r" || app.ReleaseRepo != "other/repo" || app.Version != "1.0.1" {
+		t.Fatalf("app = %+v", app)
+	}
+	if err := s.SetAppReleaseRepo(pkg, ""); err != nil {
+		t.Fatal(err)
+	}
+	app, _ = s.GetApp(pkg)
+	if app.ReleaseRepo != "" {
+		t.Fatalf("release repo not cleared: %+v", app)
+	}
+}

@@ -42,6 +42,7 @@
 | 镜像追踪 | 逐服务策略：`channel` / `digest` / `semver` / `regex` / `pinned`；`17-alpine`、`latest-pg17` 这类浮动 tag 自动落成具体 tag |
 | 镜像源映射 | `docker.io → docker.1ms.run`、`ghcr.io → ghcr.nju.edu.cn`，只改写 registry，保留仓库路径 |
 | 候选与 diff | 旧引用 → 新引用、digest、major 跳变、风险级别 |
+| 更新内容 | 从 GitHub Releases 读取候选版本的发布说明；仓库默认取 `package.yml` 的 `homepage`，可逐应用手动指定；匿名 60 次/小时，配置 Token 后 5000 次/小时 |
 | LPK 重打包 | 保留容器格式、注释、引号、条目顺序与权限；版本来源只认完整版本 tag（如 `1.5.2`），运行环境镜像不会改写应用版本 |
 | 安装 | 一次性 token + 15 分钟 TTL 的包下载地址，`InstallLPK{wait_unit_done:false}`，轮询 `QueryPendingTask` |
 | 校验 | 安装后 `QueryApplication` + 重读 `/lpks/<pkgid>.lpk` 校验镜像引用 |
@@ -125,6 +126,7 @@ lzc-cli app install watchtower-0.3.3.lpk
 | `UPDATER_PKGM_RUN` | `/pkgm-run` | 平台 run 目录兜底 |
 | `UPDATER_DRY_RUN` | 开启 | 设为 `0` 才允许安装 |
 | `UPDATER_ADMIN_UID` | 空 | 后台安装使用的管理员 UID |
+| `UPDATER_GITHUB_API` | `https://api.github.com` | Release 说明使用的 GitHub API 地址（镜像/测试可覆盖） |
 
 网关连接失败会明确报错（socket/证书不可用），不会静默重试。
 
@@ -178,7 +180,42 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 
 > **懒猫微服只在镜像 tag 变化时重新拉取。** `channel` 策略因此不会把浮动别名原样写回：它会解析别名的 digest，找到指向同一 manifest 的最新具体 tag（例如 `latest-pg17` → `0.27.1-pg17`、`16-alpine` → `16.16-alpine`），用新 tag 触发平台拉取。
 
+## 更新内容（GitHub Releases）
+
+候选更新详情页会展示目标版本的 GitHub Release 说明，来源按以下顺序确定：
+
+1. **手动指定**（优先）：应用详情 → 「更新内容来源」填写 `owner/repo`、`https://github.com/owner/repo` 或 `git@github.com:owner/repo.git`，保存后立即生效；留空保存则清除。
+2. **package.yml homepage**：读取该应用本地 LPK 的 `package.yml`，`homepage` 指向 GitHub 时自动解析仓库；`https://github.com/a/b/releases/...`、`.git` 后缀和 `#readme` 都会正确截断。
+3. 两者都没有时给出提示，不发起网络请求。
+
+行为与限额：
+
+- 版本匹配先按 `tag_name`（忽略 `v` 前缀和 `+build` 后缀）找精确 Release；找不到则展示最新非预发布 Release，并在页面上说明。
+- 每个仓库缓存 10 分钟，并用 `ETag` 条件请求复用未变化的列表；`304` 不计入 GitHub 限额。
+- 匿名额度为每个出口 IP 60 次/小时。触发 `403/429` 后记录 `X-RateLimit-Reset`，在恢复前不再发请求，页面显示恢复时间；已有缓存时继续展示并标注「缓存内容」。
+- 在「设置 → GitHub API Token」填写 Token（加密存档，只发给 `UPDATER_GITHUB_API`）后额度提升到 5000 次/小时；修改或清除 Token 会立即清空缓存并解除等待。
+- Release 正文以纯文本渲染（不使用 `innerHTML`），长文在卡片内滚动。
+
+API 等价操作：
+
+```bash
+curl -X PUT https://<box>/api/apps/<pkgId>/release-source \
+  -H 'X-Updater-Request: 1' -H 'Content-Type: application/json' \
+  -d '{"repo":"immich-app/immich"}'
+
+curl 'https://<box>/api/apps/<pkgId>/release-notes?version=1.120.0'
+```
+
 ## 验证状态
+
+### 0.3.5 展示 GitHub 更新内容（2026-12-01）
+
+- 新增「更新内容」卡片：从 GitHub Releases 读取候选版本说明，显示仓库、Tag、发布时间、正文与「在 GitHub 查看」链接。
+- 仓库来源：`package.yml` 的 `homepage` 自动解析（`owner/repo`、`https://github.com/...`、`git@github.com:...`），或应用详情手动指定并持久化；重新扫描不会覆盖手动值。
+- GitHub 限流：每仓库 10 分钟缓存 + `ETag` 条件请求；`403/429` 记录 `X-RateLimit-Reset` 并在恢复前停止请求；有缓存时继续展示并标注「缓存内容」。
+- 设置页可填写 GitHub Token（AES-GCM 加密落库，只发给配置的 GitHub API 地址），额度从 60 次/小时提升到 5000 次/小时；保存/清除 Token 会清空缓存并解除等待。
+- 测试：后端 `go test ./...` 全通过（新增 release 客户端、限流、304、Token、homepage 解析、手动覆盖用例）；前端 `oxlint` / `tsc --noEmit` / 20 tests 通过；新增浏览器级 BDD E2E（`bun run e2e`）**24/24 通过**，覆盖 Release 正文、私有仓库提示、Token 生效、手动仓库、移动端布局与限流恢复提示。
+- 截图：`screenshots/update-detail.png`、`app-detail.png`、`settings.png`、`mobile.png` 已用 0.3.5 演示模式重新生成。
 
 ### 0.3.4 浮动别名落成具体 tag（2026-11-30）
 
@@ -245,6 +282,8 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 | PATCH | `/api/apps/{pkgId}/tracking` | 启用/关闭追踪 |
 | PUT | `/api/apps/{pkgId}/images/{id}` | 策略、上游源 `upstreamRef`、拉取源、版本来源 `versionSource` |
 | POST | `/api/apps/{pkgId}/check` | 立即检查 |
+| GET | `/api/apps/{pkgId}/release-notes?version=` | 候选版本的 GitHub Release 说明、限流状态 |
+| PUT | `/api/apps/{pkgId}/release-source` | 手动指定 GitHub 仓库（`repo`，空值清除） |
 | POST | `/api/check` | 全部检查 |
 | GET | `/api/updates?state=` | 候选列表 |
 | GET | `/api/updates/{id}/diff` | 变更、风险、任务 |
@@ -253,7 +292,7 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 | GET | `/api/tasks/{id}` | 平台任务快照 |
 | GET | `/api/events` | SSE |
 | GET | `/api/history` / `/api/audit` | 历史与审计 |
-| GET/PUT | `/api/settings` | dry-run、版本策略、管理员、镜像源 |
+| GET/PUT | `/api/settings` | dry-run、版本策略、管理员、镜像源、GitHub Token（只回传是否已配置） |
 | POST | `/api/setup/verify` | 网关、`/lpks`、管理员自检 |
 | GET | `/pkg/{token}/{name}.lpk` | 平台下载用，一次性 token |
 
@@ -297,7 +336,10 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 make test    # go test ./... + bun run test
 make lint    # oxlint + tsc --noEmit
 make build   # 前端 + 双架构二进制
+bun run e2e  # 浏览器级 BDD E2E：内置假 GitHub + 演示服务 + 无头 Chromium
 ```
+
+`bun run e2e` 需要先执行 `make build`（使用 `content/updater-linux-amd64`），默认 Chromium 在 `/usr/bin/chromium`，可用 `CHROME=` 覆盖；截图输出到 `e2e/artifacts/`。
 
 演示模式也可以在 `make demo` 后打开 <http://127.0.0.1:8080>。
 

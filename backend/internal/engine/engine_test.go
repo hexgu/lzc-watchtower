@@ -270,3 +270,43 @@ func TestChannelMovesToConcreteTag(t *testing.T) {
 		t.Fatalf("sidecar channel changed version %q -> %q", ch.FromVersion, ch.ToVersion)
 	}
 }
+
+func TestReleaseSourceDerivation(t *testing.T) {
+	cases := []struct {
+		homepage string
+		manual   string
+		repo     string
+		source   string
+	}{
+		{"https://github.com/qbittorrent/qBittorrent", "", "qbittorrent/qBittorrent", "homepage"},
+		{"https://beszel.dev", "", "", "none"},
+		{"https://beszel.dev", "foo/bar", "foo/bar", "manual"},
+		{"https://github.com/a/b", "foo/bar", "foo/bar", "manual"},
+	}
+	for _, c := range cases {
+		repo, source := ReleaseSource(&model.App{Homepage: c.homepage, ReleaseRepo: c.manual})
+		if repo != c.repo || source != c.source {
+			t.Fatalf("%q/%q: got %q/%q", c.homepage, c.manual, repo, source)
+		}
+	}
+	if repo, source := ReleaseSource(nil); repo != "" || source != "none" {
+		t.Fatalf("nil app: %q/%q", repo, source)
+	}
+}
+
+func TestDemoHomepagesSeeded(t *testing.T) {
+	e := newTestEngine(t)
+	if err := e.SeedDemo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.st.GetApp("cloud.lazycat.app.qbittorrent")
+	if err != nil || app == nil {
+		t.Fatalf("app=%v err=%v", app, err)
+	}
+	if app.Homepage != "https://github.com/qbittorrent/qBittorrent" {
+		t.Fatalf("homepage = %q", app.Homepage)
+	}
+	if repo, source := ReleaseSource(app); repo != "qbittorrent/qBittorrent" || source != "homepage" {
+		t.Fatalf("release source = %q/%q", repo, source)
+	}
+}

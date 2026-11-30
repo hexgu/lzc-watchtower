@@ -3,15 +3,18 @@ package model
 
 // App is a discovered application instance and its support verdict.
 type App struct {
-	PkgID             string `json:"pkgId"`
-	Version           string `json:"version"`
-	OwnerUID          string `json:"ownerUid"`
-	Title             string `json:"title"`
-	Icon              string `json:"icon"`
-	DeployID          string `json:"deployId"`
-	MultiInstance     bool   `json:"multiInstance"`
-	Subdomain         string `json:"subdomain"`
-	Domain            string `json:"domain"`
+	PkgID         string `json:"pkgId"`
+	Version       string `json:"version"`
+	OwnerUID      string `json:"ownerUid"`
+	Title         string `json:"title"`
+	Icon          string `json:"icon"`
+	DeployID      string `json:"deployId"`
+	MultiInstance bool   `json:"multiInstance"`
+	Subdomain     string `json:"subdomain"`
+	Domain        string `json:"domain"`
+	// Homepage comes from package.yml; ReleaseRepo is a manual override.
+	Homepage          string `json:"homepage"`
+	ReleaseRepo       string `json:"releaseRepo"`
 	LPKPath           string `json:"-"`
 	LPKSHA256         string `json:"lpkSha256"`
 	Format            string `json:"format"`

@@ -14,35 +14,36 @@ import (
 )
 
 type demoSpec struct {
-	pkgID   string
-	version string
-	sub     string
-	images  map[string]string // service -> ref; "app" means application.image
-	extra   map[string]string // extra files
+	pkgID    string
+	version  string
+	sub      string
+	homepage string
+	images   map[string]string // service -> ref; "app" means application.image
+	extra    map[string]string // extra files
 }
 
 var demoSpecs = []demoSpec{
-	{"cloud.lazycat.app.qbittorrent", "5.2.2", "qbit",
+	{"cloud.lazycat.app.qbittorrent", "5.2.2", "qbit", "https://github.com/qbittorrent/qBittorrent",
 		map[string]string{"web": "ghcr.io/linuxserver/qbittorrent:5.2.2"}, nil},
-	{"cloud.lazycat.app.immich", "1.119.0", "photos",
+	{"cloud.lazycat.app.immich", "1.119.0", "photos", "https://github.com/immich-app/immich",
 		map[string]string{
 			"server":           "ghcr.io/immich-app/immich-server:v1.119.0",
 			"machine-learning": "ghcr.io/immich-app/immich-machine-learning:v1.119.0",
 		}, nil},
-	{"cloud.lazycat.app.gitea", "1.22.3", "git",
+	{"cloud.lazycat.app.gitea", "1.22.3", "git", "https://github.com/go-gitea/gitea",
 		map[string]string{"web": "docker.io/gitea/gitea:1.22.3"}, nil},
-	{"cloud.lazycat.app.vaultwarden", "1.32.1", "vault",
+	{"cloud.lazycat.app.vaultwarden", "1.32.1", "vault", "https://github.com/dani-garcia/vaultwarden",
 		map[string]string{"web": "docker.io/vaultwarden/server:1.32.1"}, nil},
-	{"cloud.lazycat.app.jellyfin", "10.10.3", "media",
+	{"cloud.lazycat.app.jellyfin", "10.10.3", "media", "https://github.com/jellyfin/jellyfin",
 		map[string]string{"web": "docker.io/jellyfin/jellyfin:10.10.3"}, nil},
-	{"cloud.lazycat.app.watchtower", "0.3.4", "updater",
-		map[string]string{"app": "ghcr.io/hexgu/lzc-watchtower:0.3.4"}, nil},
-	{"cloud.lazycat.app.kavita", "0.8.4", "read",
+	{"cloud.lazycat.app.watchtower", "0.3.5", "updater", "https://github.com/hexgu/lzc-watchtower",
+		map[string]string{"app": "ghcr.io/hexgu/lzc-watchtower:0.3.5"}, nil},
+	{"cloud.lazycat.app.kavita", "0.8.4", "read", "https://github.com/Kareadita/Kavita",
 		map[string]string{"web": "ghcr.io/kareadita/kavita:{{ .KAVITA_VERSION }}"}, nil},
-	{"cloud.lazycat.app.photoprism", "240915", "prism",
+	{"cloud.lazycat.app.photoprism", "240915", "prism", "https://github.com/photoprism/photoprism",
 		map[string]string{"web": "docker.io/photoprism/photoprism:240915"},
 		map[string]string{"images.lock": "{}"}},
-	{"cloud.lazycat.app.transmission", "4.1.4", "trans",
+	{"cloud.lazycat.app.transmission", "4.1.4", "trans", "https://github.com/transmission/transmission",
 		map[string]string{"transmission": "registry.lazycat.cloud/czyt/linuxserver/transmission:81f735fafaa405a3"}, nil},
 }
 
@@ -156,6 +157,9 @@ func (e *Engine) seedHistory() {
 
 func buildDemoLPK(sp demoSpec) ([]byte, error) {
 	pkg := fmt.Sprintf("package: %s\nversion: %q\nname: %s\n", sp.pkgID, sp.version, sp.pkgID)
+	if sp.homepage != "" {
+		pkg += "homepage: " + sp.homepage + "\n"
+	}
 	var b bytes.Buffer
 	b.WriteString("application:\n  subdomain: " + sp.sub + "\n")
 	if img, ok := sp.images["app"]; ok {

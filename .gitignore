@@ -9,6 +9,9 @@
 backend/internal/web/dist/*
 !backend/internal/web/dist/placeholder.txt
 
+# Browser E2E screenshots
+/e2e/artifacts/
+
 # Dependencies
 /node_modules
 

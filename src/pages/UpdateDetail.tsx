@@ -11,6 +11,7 @@ import {
 } from '@ui-sdk/solid/timeline';
 import { api, type TaskInfo } from '../api';
 import { Icon } from '../components/Icons';
+import { ReleaseNotesPanel } from '../components/ReleaseNotes';
 import {
   Banner,
   ConfirmActionButton,
@@ -248,6 +249,10 @@ export default function UpdateDetail(props: { id: string }) {
           <Banner tone="danger">{update()?.error}</Banner>
         </Show>
       </div>
+
+      <Show keyed when={update()?.toVersion}>
+        {(version) => <ReleaseNotesPanel pkgId={update()?.pkgId ?? ''} version={version} />}
+      </Show>
 
       <Show when={installing()}>
         <section class="wt-card" style={{ 'margin-bottom': '1rem' }} aria-label="平台安装任务进度">

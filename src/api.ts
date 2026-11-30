@@ -8,6 +8,8 @@ export interface AppInfo {
   multiInstance: boolean;
   subdomain: string;
   domain: string;
+  homepage: string;
+  releaseRepo: string;
   lpkSha256: string;
   format: string;
   signed: boolean;
@@ -114,9 +116,48 @@ export interface Settings {
     mirrors: { from: string; to: string; enabled: boolean }[];
     fallbackToUpstream: boolean;
   };
+  githubTokenSet: boolean;
   provider: string;
   demo: boolean;
   version: string;
+}
+
+export interface ReleaseInfo {
+  tag: string;
+  name: string;
+  body: string;
+  url: string;
+  publishedAt: number;
+  prerelease: boolean;
+}
+
+export interface ReleaseRate {
+  limit: number;
+  remaining: number;
+  resetAt: number;
+  authenticated: boolean;
+}
+
+export interface ReleaseNotes {
+  repo: string;
+  source: 'manual' | 'homepage' | 'none';
+  homepage: string;
+  version: string;
+  status: 'ok' | 'no_repo' | 'not_found' | 'rate_limited' | 'auth_failed' | 'error';
+  message?: string;
+  matched: boolean;
+  release?: ReleaseInfo;
+  rate: ReleaseRate;
+  stale: boolean;
+  fetchedAt: number;
+  resetAt?: number;
+}
+
+export interface AppDetailPayload {
+  app: AppInfo;
+  images: ImageInfo[];
+  updates: UpdateInfo[];
+  release: { repo: string; source: 'manual' | 'homepage' | 'none' };
 }
 
 export interface MeInfo {
@@ -177,8 +218,14 @@ export const api = {
   health: () => req<HealthInfo>('/api/healthz'),
   me: () => req<MeInfo>('/api/me'),
   apps: () => req<{ apps: AppInfo[] }>('/api/apps'),
-  app: (pkgId: string) =>
-    req<{ app: AppInfo; images: ImageInfo[]; updates: UpdateInfo[] }>(`/api/apps/${encodeURIComponent(pkgId)}`),
+  app: (pkgId: string) => req<AppDetailPayload>(`/api/apps/${encodeURIComponent(pkgId)}`),
+  releaseNotes: (pkgId: string, version: string) =>
+    req<ReleaseNotes>(`/api/apps/${encodeURIComponent(pkgId)}/release-notes?version=${encodeURIComponent(version)}`),
+  setReleaseSource: (pkgId: string, repo: string) =>
+    req<{ ok: boolean; repo: string }>(`/api/apps/${encodeURIComponent(pkgId)}/release-source`, {
+      method: 'PUT',
+      body: JSON.stringify({ repo }),
+    }),
   refresh: () => req<{ ok: boolean }>('/api/apps/refresh', { method: 'POST' }),
   checkAll: () => req<{ ok: boolean; checked: number }>('/api/check', { method: 'POST' }),
   check: (pkgId: string) => req<{ ok: boolean; updateId?: string; state: string }>(`/api/apps/${encodeURIComponent(pkgId)}/check`, { method: 'POST' }),

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Button } from '@ui-sdk/solid/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/solid/collapsible';
 import { Field, FieldLabel } from '@ui-sdk/solid/field';
@@ -31,6 +31,8 @@ export default function AppDetail(props: { id: string }) {
   const [drafts, setDrafts] = createSignal<Record<number, string>>({});
 
   const images = createMemo<ImageInfo[]>(() => p.data()?.images ?? []);
+  const release = createMemo(() => p.data()?.release);
+  const [releaseDraft, setReleaseDraft] = createSignal('');
   const updates = createMemo<UpdateInfo[]>(() => p.data()?.updates ?? []);
   const app = createMemo(() => p.data()?.app);
   const enabled = createMemo(() => images().some((i) => i.enabled));
@@ -39,6 +41,32 @@ export default function AppDetail(props: { id: string }) {
     const found = images().find((i) => i.versionSource);
     return found ? String(found.id) : null;
   });
+
+  createEffect(
+    () => p.data()?.app.releaseRepo,
+    (repo) => {
+      setReleaseDraft(repo ?? '');
+    },
+  );
+
+  const releaseSourceLabel = (source?: string) =>
+    source === 'manual' ? '手动指定' : source === 'homepage' ? '来自 homepage' : '未识别';
+
+  const saveRelease = async () => {
+    setBusy('release');
+    setErr('');
+    try {
+      const res = await api.setReleaseSource(props.id, releaseDraft().trim());
+      setReleaseDraft(res.repo);
+      await p.reload();
+      triggerHaptic('tick');
+      toaster.success(res.repo ? `已指定发布仓库 ${res.repo}` : '已恢复按 homepage 自动解析');
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy('');
+    }
+  };
 
   const check = async () => {
     setBusy('check');
@@ -424,6 +452,42 @@ export default function AppDetail(props: { id: string }) {
                       <dt>最近检查</dt>
                       <dd class="mono">{a().lastCheckAt ? fmtTime(a().lastCheckAt) : '从未'}</dd>
                     </dl>
+                    <hr class="wt-hr" />
+                    <div class="wt-stack" style={{ gap: '0.5rem' }}>
+                      <div class="wt-cell-title">更新内容来源</div>
+                      <div class="wt-cell-sub">
+                        package.yml homepage：
+                        <Show when={a().homepage} fallback="未设置">
+                          <a href={a().homepage} target="_blank" rel="noreferrer">
+                            {a().homepage}
+                          </a>
+                        </Show>
+                      </div>
+                      <div class="wt-cell-sub">
+                        生效仓库：{release()?.repo || '未识别'}（{releaseSourceLabel(release()?.source)}）
+                      </div>
+                      <div class="wt-row" style={{ gap: '0.375rem' }}>
+                        <Field style={{ flex: 1 }}>
+                          <FieldLabel>GitHub 发布仓库</FieldLabel>
+                          <Input
+                            class="mono"
+                            placeholder="owner/repo 或 github.com 链接"
+                            value={releaseDraft()}
+                            onValueChange={(v) => setReleaseDraft(v)}
+                          />
+                        </Field>
+                        <Button
+                          data-size="sm"
+                          disabled={busy() === 'release'}
+                          aria-label="保存发布仓库"
+                          onClick={saveRelease}
+                        >
+                          <Icon name="check" size={13} />
+                          <span>保存</span>
+                        </Button>
+                      </div>
+                      <div class="wt-cell-sub">留空保存则回到 package.yml homepage 自动解析。</div>
+                    </div>
                   </CollapsiblePanel>
                 </Collapsible>
               </section>

@@ -34,6 +34,8 @@ const sampleApps = [
     multiInstance: false,
     subdomain: 'jellyfin',
     domain: 'jellyfin.demo.heiyu.space',
+    homepage: 'https://github.com/jellyfin/jellyfin',
+    releaseRepo: '',
     lpkSha256: 'abcdef1234567890',
     format: 'v2',
     signed: false,
@@ -57,6 +59,8 @@ const sampleApps = [
     multiInstance: false,
     subdomain: 'immich',
     domain: 'immich.demo.heiyu.space',
+    homepage: 'https://github.com/immich-app/immich',
+    releaseRepo: '',
     lpkSha256: '123456abcdef7890',
     format: 'v2',
     signed: false,
@@ -78,6 +82,8 @@ const sampleApps = [
     multiInstance: false,
     subdomain: 'storecached',
     domain: 'storecached.demo.heiyu.space',
+    homepage: 'https://beszel.dev',
+    releaseRepo: '',
     lpkSha256: '098765fedcba4321',
     format: 'v2',
     signed: false,
@@ -127,10 +133,33 @@ const sampleSettings = {
     mirrors: [{ from: 'ghcr.io', to: 'ghcr.nju.edu.cn', enabled: true }],
     fallbackToUpstream: false,
   },
+  githubTokenSet: false,
   provider: 'mock',
   demo: true,
   version: '0.2.0',
 };
+
+const defaultReleaseNotes = {
+  repo: 'jellyfin/jellyfin',
+  source: 'homepage',
+  homepage: 'https://github.com/jellyfin/jellyfin',
+  version: '10.9.2',
+  status: 'ok',
+  matched: true,
+  release: {
+    tag: 'v10.9.2',
+    name: '10.9.2',
+    body: 'Jellyfin 10.9.2 修复了播放问题。\n- 新增字幕样式',
+    url: 'https://github.com/jellyfin/jellyfin/releases/tag/v10.9.2',
+    publishedAt: 1700000200,
+    prerelease: false,
+  },
+  rate: { limit: 60, remaining: 59, resetAt: 0, authenticated: false },
+  stale: false,
+  fetchedAt: 1700000300,
+};
+
+let releaseNotesPayload: Record<string, unknown> | null = null;
 
 function installFetchMock() {
   const calls: { url: string; method: string; body?: string }[] = [];
@@ -149,6 +178,13 @@ function installFetchMock() {
     if (url === '/api/apps') return json({ apps: sampleApps });
     if (url === '/api/me') {
       return json({ uid: 'uid-admin', role: 'ADMIN', hasInstallPermission: true, initialized: true, demo: true });
+    }
+    if (url.includes('/release-notes')) {
+      return json(releaseNotesPayload ?? defaultReleaseNotes);
+    }
+    if (url.endsWith('/release-source') && method === 'PUT') {
+      const repo = body ? (JSON.parse(body) as { repo?: string }).repo ?? '' : '';
+      return json({ ok: true, repo });
     }
     if (url.startsWith('/api/apps/cloud.lazycat.app.jellyfin') && method === 'GET') {
       return json({
@@ -175,6 +211,7 @@ function installFetchMock() {
           },
         ],
         updates: [sampleUpdate],
+        release: { repo: 'jellyfin/jellyfin', source: 'homepage' },
       });
     }
     if (url.startsWith('/api/updates/upd-1/diff')) {
@@ -260,6 +297,7 @@ function assertAllControlsNamed() {
 describe('Watchtower ui-sdk & agent integration', () => {
   beforeEach(() => {
     approveConfirm = false;
+    releaseNotesPayload = null;
     installFetchMock();
   });
 
@@ -424,5 +462,78 @@ describe('Watchtower ui-sdk & agent integration', () => {
     expect(labels).toContain('启用该应用的镜像追踪');
     expect(labels).toContain('上游镜像 jellyfin');
     expect(labels).toContain('策略 jellyfin');
+  });
+
+  test('UpdateDetail renders GitHub release notes with repo and body', async () => {
+    mount(() => <UpdateDetail id="upd-1" />);
+    await vi.waitFor(() => {
+      expect(screen.getByText(/Jellyfin 10\.9\.2 修复了播放问题/)).toBeTruthy();
+    });
+    expect(screen.getByText('更新内容')).toBeTruthy();
+    expect(screen.getAllByText(/jellyfin\/jellyfin/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: '在 GitHub 查看' })).toBeTruthy();
+  });
+
+  test('UpdateDetail shows the rate-limit hint with a settings shortcut', async () => {
+    releaseNotesPayload = {
+      ...defaultReleaseNotes,
+      status: 'rate_limited',
+      matched: false,
+      release: undefined,
+      rate: { limit: 60, remaining: 0, resetAt: 1700003600, authenticated: false },
+      resetAt: 1700003600,
+    };
+    mount(() => <UpdateDetail id="upd-1" />);
+    await vi.waitFor(() => {
+      expect(screen.getByText(/GitHub API 已触发速率限制/)).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: '前往设置填写 Token' })).toBeTruthy();
+  });
+
+  test('AppDetail shows the homepage repo and saves a manual release source', async () => {
+    const calls = installFetchMock();
+    const user = userEvent.setup();
+    mount(() => <AppDetail id="cloud.lazycat.app.jellyfin" />);
+
+    await vi.waitFor(() => {
+      expect(screen.getByText('https://github.com/jellyfin/jellyfin')).toBeTruthy();
+    });
+    expect(screen.getAllByText(/jellyfin\/jellyfin/).length).toBeGreaterThan(0);
+
+    const input = screen.getByPlaceholderText('owner/repo 或 github.com 链接');
+    await user.type(input, 'hexgu/custom-repo');
+    flush();
+    await user.click(screen.getByRole('button', { name: '保存发布仓库' }));
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.url === '/api/apps/cloud.lazycat.app.jellyfin/release-source' &&
+            c.method === 'PUT' &&
+            c.body?.includes('hexgu/custom-repo'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test('Settings saves a GitHub token without echoing it back', async () => {
+    const calls = installFetchMock();
+    const user = userEvent.setup();
+    mount(() => <Settings />);
+
+    await vi.waitFor(() => {
+      expect(screen.getByDisplayValue('uid-admin')).toBeTruthy();
+    });
+    const input = screen.getByPlaceholderText('ghp_… 或 github_pat_…');
+    await user.type(input, 'ghp_test_token');
+    flush();
+    await user.click(screen.getByRole('button', { name: '保存 Token' }));
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.url === '/api/settings' && c.method === 'PUT' && c.body?.includes('ghp_test_token'),
+        ),
+      ).toBe(true);
+    });
   });
 });

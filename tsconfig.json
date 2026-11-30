@@ -17,5 +17,7 @@
     "strict": true,
     "skipLibCheck": true,
     "types": ["vite/client"]
-  }
+  },
+  // e2e/ is a Bun-only harness; it runs with bun's runtime types, not tsc.
+  "exclude": ["node_modules", "dist", "e2e"]
 }

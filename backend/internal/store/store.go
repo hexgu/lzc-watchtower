@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS settings(
 CREATE TABLE IF NOT EXISTS apps(
   pkg_id TEXT PRIMARY KEY, version TEXT, owner_uid TEXT, title TEXT,
   icon TEXT, deploy_id TEXT, multi_instance INTEGER, subdomain TEXT, domain TEXT,
+  homepage TEXT, release_repo TEXT,
   lpk_path TEXT, lpk_sha256 TEXT, format TEXT, signed INTEGER,
   supported INTEGER, unsupported_reason TEXT,
   last_seen_at INTEGER, last_check_at INTEGER, next_check_at INTEGER);
@@ -115,6 +116,12 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`UPDATE images SET origin_ref=current_ref WHERE origin_ref IS NULL OR origin_ref=''`); err != nil {
 		return err
 	}
+	appCols := map[string]string{"homepage": "TEXT", "release_repo": "TEXT"}
+	for name, typ := range appCols {
+		if err := s.addColumn("apps", name, typ); err != nil {
+			return err
+		}
+	}
 	// Tracking is now opt-in: reset once so the operator chooses apps explicitly.
 	if v, _ := s.GetSetting("tracking_reset_v2"); v == "" {
 		if _, err := s.db.Exec(`UPDATE images SET enabled=0`); err != nil {
@@ -165,6 +172,35 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// addColumn adds a missing column to an existing table (SQLite has no
+// IF NOT EXISTS for columns).
+func (s *Store) addColumn(table, name, typ string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid int
+		var col, ctype string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &col, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if col == name {
+			found = true
+		}
+	}
+	rows.Close()
+	if found {
+		return nil
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + name + ` ` + typ)
+	return err
 }
 
 // migrateChannelPolicy upgrades rows whose effective tag is a moving alias.
@@ -228,20 +264,29 @@ func (s *Store) SetSetting(key, value string) error {
 	return err
 }
 
-// UpsertApp inserts or updates an application record.
+// UpsertApp inserts or updates an application record. release_repo is only
+// changed through SetAppReleaseRepo, so a rescan keeps the manual override.
 func (s *Store) UpsertApp(a model.App) error {
 	_, err := s.db.Exec(`INSERT INTO apps(pkg_id,version,owner_uid,title,icon,deploy_id,multi_instance,
-		subdomain,domain,lpk_path,lpk_sha256,format,signed,supported,unsupported_reason,last_seen_at,last_check_at,next_check_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		subdomain,domain,homepage,release_repo,lpk_path,lpk_sha256,format,signed,supported,unsupported_reason,
+		last_seen_at,last_check_at,next_check_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(pkg_id) DO UPDATE SET version=excluded.version, owner_uid=excluded.owner_uid,
 		title=excluded.title, icon=excluded.icon, deploy_id=excluded.deploy_id,
 		multi_instance=excluded.multi_instance, subdomain=excluded.subdomain, domain=excluded.domain,
+		homepage=excluded.homepage,
 		lpk_path=excluded.lpk_path, lpk_sha256=excluded.lpk_sha256, format=excluded.format,
 		signed=excluded.signed, supported=excluded.supported, unsupported_reason=excluded.unsupported_reason,
 		last_seen_at=excluded.last_seen_at, last_check_at=excluded.last_check_at, next_check_at=excluded.next_check_at`,
 		a.PkgID, a.Version, a.OwnerUID, a.Title, a.Icon, a.DeployID, boolInt(a.MultiInstance),
-		a.Subdomain, a.Domain, a.LPKPath, a.LPKSHA256, a.Format, boolInt(a.Signed),
+		a.Subdomain, a.Domain, a.Homepage, a.ReleaseRepo, a.LPKPath, a.LPKSHA256, a.Format, boolInt(a.Signed),
 		boolInt(a.Supported), a.UnsupportedReason, a.LastSeenAt, a.LastCheckAt, a.NextCheckAt)
+	return err
+}
+
+// SetAppReleaseRepo records the operator-chosen GitHub repo; "" clears it.
+func (s *Store) SetAppReleaseRepo(pkgID, repo string) error {
+	_, err := s.db.Exec(`UPDATE apps SET release_repo=? WHERE pkg_id=?`, repo, pkgID)
 	return err
 }
 
@@ -249,6 +294,7 @@ func (s *Store) UpsertApp(a model.App) error {
 func (s *Store) ListApps() ([]model.App, error) {
 	rows, err := s.db.Query(`SELECT pkg_id,COALESCE(version,''),COALESCE(owner_uid,''),COALESCE(title,''),
 		COALESCE(icon,''),COALESCE(deploy_id,''),multi_instance,COALESCE(subdomain,''),COALESCE(domain,''),
+		COALESCE(homepage,''),COALESCE(release_repo,''),
 		COALESCE(lpk_path,''),COALESCE(lpk_sha256,''),COALESCE(format,''),signed,supported,
 		COALESCE(unsupported_reason,''),last_seen_at,last_check_at,next_check_at FROM apps ORDER BY title, pkg_id`)
 	if err != nil {
@@ -260,8 +306,8 @@ func (s *Store) ListApps() ([]model.App, error) {
 		var a model.App
 		var multi, signed, supported int
 		if err := rows.Scan(&a.PkgID, &a.Version, &a.OwnerUID, &a.Title, &a.Icon, &a.DeployID, &multi,
-			&a.Subdomain, &a.Domain, &a.LPKPath, &a.LPKSHA256, &a.Format, &signed, &supported,
-			&a.UnsupportedReason, &a.LastSeenAt, &a.LastCheckAt, &a.NextCheckAt); err != nil {
+			&a.Subdomain, &a.Domain, &a.Homepage, &a.ReleaseRepo, &a.LPKPath, &a.LPKSHA256, &a.Format,
+			&signed, &supported, &a.UnsupportedReason, &a.LastSeenAt, &a.LastCheckAt, &a.NextCheckAt); err != nil {
 			return nil, err
 		}
 		a.MultiInstance, a.Signed, a.Supported = multi != 0, signed != 0, supported != 0
