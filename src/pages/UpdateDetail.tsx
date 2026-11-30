@@ -177,15 +177,15 @@ export default function UpdateDetail(props: { id: string }) {
           <div class="section-head">
             <div>
               <h2 class="section-title">镜像变更</h2>
-              <div class="section-desc">{changes()?.images.length ?? 0} 个引用将被写入新的 LPK</div>
+              <div class="section-desc">{changes()?.images?.length ?? 0} 个引用将被写入新的 LPK</div>
             </div>
             <Pill tone={risk() === 'high' ? 'danger' : risk() === 'medium' ? 'warn' : 'ok'}>
               风险：{risk() === 'high' ? '高' : risk() === 'medium' ? '中' : '低'}
             </Pill>
           </div>
-          <Show when={changes()?.images.length} fallback={<div class="empty">没有镜像变更。</div>}>
+          <Show when={changes()?.images?.length} fallback={<div class="empty">没有镜像变更。</div>}>
             <div class="stack">
-              <For each={changes()!.images}>
+              <For each={changes()?.images ?? []}>
                 {(c) => (
                   <div>
                     <div class="row between" style={{ 'margin-bottom': '6px' }}>

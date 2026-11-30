@@ -169,6 +169,7 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 - 只检查已追踪的应用：开启 2 个后 `POST /api/check` 返回 `{"checked":2}`。
 - 版本跟随 Docker tag：候选 `1.4.0 → 1.5.2`，dry-run 重打包后 `package.yml` 与 `manifest.yml` 版本均为 `1.5.2`。
 - LPK 覆盖安装后 `/lzcapp/var` 中的候选与审计保留。
+- 0.2.0 修复候选清空后的整页崩溃：空列表 API 返回 `[]`，前端对 `null` 兜底；实测 0 候选时概览正常。
 - 全程 `dry_run=true`，未执行真实应用升级。
 
 ## HTTP API

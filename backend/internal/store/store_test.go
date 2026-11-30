@@ -155,3 +155,19 @@ func TestVersionSourcePreservedAcrossRescan(t *testing.T) {
 		t.Fatalf("version sources = %v, want [app]", sources)
 	}
 }
+
+func TestEmptyListsAreArrays(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ups, err := s.ListUpdates("AVAILABLE")
+	if err != nil || ups == nil || len(ups) != 0 {
+		t.Fatalf("updates=%#v err=%v (nil slice marshals to null)", ups, err)
+	}
+	aud, err := s.ListAudit(10)
+	if err != nil || aud == nil || len(aud) != 0 {
+		t.Fatalf("audit=%#v err=%v (nil slice marshals to null)", aud, err)
+	}
+}

@@ -290,7 +290,7 @@ func (s *Store) ListImages(pkgID string) ([]model.Image, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []model.Image
+	out := []model.Image{}
 	for rows.Next() {
 		var im model.Image
 		var enabled, auto, override, verSrc int
@@ -427,7 +427,7 @@ func (s *Store) ListUpdates(state string) ([]model.Update, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []model.Update
+	out := []model.Update{}
 	for rows.Next() {
 		var u model.Update
 		if err := rows.Scan(&u.ID, &u.PkgID, &u.Title, &u.State, &u.FromVersion, &u.ToVersion, &u.ChangesJSON,
@@ -506,7 +506,7 @@ func (s *Store) ListAudit(limit int) ([]model.Audit, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []model.Audit
+	out := []model.Audit{}
 	for rows.Next() {
 		var a model.Audit
 		if err := rows.Scan(&a.ID, &a.At, &a.ActorUID, &a.Action, &a.Target, &a.DetailJSON); err != nil {

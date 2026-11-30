@@ -26,7 +26,7 @@ export default function App() {
   const me = createPoller(() => api.me().catch(() => null), 20000);
   const updates = createPoller(() => api.updates('AVAILABLE').catch(() => ({ updates: [] })), 15000);
 
-  const available = createMemo(() => updates.data()?.updates.length ?? 0);
+  const available = createMemo(() => updates.data()?.updates?.length ?? 0);
 
   createEffect(
     () => r().segment,
