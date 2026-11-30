@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS apps(
 CREATE TABLE IF NOT EXISTS images(
   id INTEGER PRIMARY KEY AUTOINCREMENT, pkg_id TEXT, service TEXT, location TEXT,
   origin_ref TEXT, current_ref TEXT, current_tag TEXT, current_digest TEXT,
-  check_repo TEXT, pull_ref TEXT, policy TEXT, policy_json TEXT,
+  check_repo TEXT, check_tag TEXT, pull_ref TEXT, policy TEXT, policy_json TEXT,
   source_override INTEGER NOT NULL DEFAULT 0, version_source INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER, auto_apply INTEGER, latest_ref TEXT, latest_digest TEXT,
   status TEXT, error TEXT, last_checked_at INTEGER,
@@ -100,6 +100,7 @@ func (s *Store) migrate() error {
 	rows.Close()
 	cols := map[string]string{
 		"origin_ref":      "TEXT",
+		"check_tag":       "TEXT",
 		"source_override": "INTEGER NOT NULL DEFAULT 0",
 		"version_source":  "INTEGER NOT NULL DEFAULT 0",
 	}
@@ -139,6 +140,63 @@ func (s *Store) migrate() error {
 			return err
 		}
 		if err := s.SetSetting("version_source_fix_v2", "1"); err != nil {
+			return err
+		}
+	}
+	// The upstream tag now lives in check_tag; current_tag stays the installed
+	// LPK tag so a floating alias can keep following across updates.
+	if v, _ := s.GetSetting("check_tag_v1"); v == "" {
+		if _, err := s.db.Exec(`UPDATE images SET check_tag=current_tag
+			WHERE source_override=1 AND COALESCE(check_tag,'')=''`); err != nil {
+			return err
+		}
+		if err := s.SetSetting("check_tag_v1", "1"); err != nil {
+			return err
+		}
+	}
+	// Floating aliases (latest-pg17, 16-alpine) move to the channel policy so
+	// an update can rewrite them to a concrete tag.
+	if v, _ := s.GetSetting("channel_policy_v1"); v == "" {
+		if err := s.migrateChannelPolicy(); err != nil {
+			return err
+		}
+		if err := s.SetSetting("channel_policy_v1", "1"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateChannelPolicy upgrades rows whose effective tag is a moving alias.
+func (s *Store) migrateChannelPolicy() error {
+	rows, err := s.db.Query(`SELECT id,
+		COALESCE(NULLIF(check_tag,''), COALESCE(current_tag,'')), COALESCE(policy,'') FROM images`)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var tag, policy string
+		if err := rows.Scan(&id, &tag, &policy); err != nil {
+			rows.Close()
+			return err
+		}
+		if policy != "" && policy != registry.PolicyDigest && policy != registry.PolicyPinned {
+			continue
+		}
+		if registry.DefaultPolicy(tag).Kind == registry.PolicyChannel {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE images SET policy=?, policy_json='' WHERE id=?`,
+			registry.PolicyChannel, id); err != nil {
 			return err
 		}
 	}
@@ -242,21 +300,24 @@ func (s *Store) ReplaceImages(pkgID string, imgs []model.Image) error {
 	for _, im := range imgs {
 		keep[im.Service+"\x00"+im.Location] = true
 		_, err := tx.Exec(`INSERT INTO images(pkg_id,service,location,origin_ref,current_ref,current_tag,
-			current_digest,check_repo,pull_ref,policy,policy_json,source_override,version_source,enabled,
-			auto_apply,latest_ref,latest_digest,status,error,last_checked_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			current_digest,check_repo,check_tag,pull_ref,policy,policy_json,source_override,version_source,
+			enabled,auto_apply,latest_ref,latest_digest,status,error,last_checked_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(pkg_id,service,location) DO UPDATE SET
 			origin_ref=excluded.origin_ref,
 			current_ref=excluded.current_ref,
-			current_tag=CASE WHEN images.source_override=1 THEN images.current_tag ELSE excluded.current_tag END,
-			current_digest=CASE WHEN images.source_override=1 THEN images.current_digest ELSE excluded.current_digest END,
+			current_tag=excluded.current_tag,
+			current_digest=CASE WHEN images.current_ref=excluded.current_ref
+				AND COALESCE(images.current_digest,'')<>'' THEN images.current_digest
+				ELSE excluded.current_digest END,
 			check_repo=CASE WHEN images.source_override=1 THEN images.check_repo ELSE excluded.check_repo END,
+			check_tag=COALESCE(NULLIF(images.check_tag,''), excluded.check_tag),
 			pull_ref=CASE WHEN images.source_override=1 THEN images.pull_ref ELSE excluded.pull_ref END,
 			version_source=CASE WHEN ?=1 THEN images.version_source ELSE excluded.version_source END,
 			status=CASE WHEN images.source_override=1 THEN images.status ELSE excluded.status END,
 			error=CASE WHEN images.source_override=1 THEN images.error ELSE excluded.error END`,
 			pkgID, im.Service, im.Location, im.OriginRef, im.CurrentRef, im.CurrentTag, im.CurrentDigest,
-			im.CheckRepo, im.PullRef, im.Policy, im.PolicyJSON, boolInt(im.SourceOverride),
+			im.CheckRepo, im.CheckTag, im.PullRef, im.Policy, im.PolicyJSON, boolInt(im.SourceOverride),
 			boolInt(im.VersionSource), boolInt(im.Enabled), boolInt(im.AutoApply), im.LatestRef,
 			im.LatestDigest, im.Status, im.Error, im.LastChecked, boolInt(existingSources > 0))
 		if err != nil {
@@ -294,10 +355,10 @@ func (s *Store) ReplaceImages(pkgID string, imgs []model.Image) error {
 // ListImages returns the images of an app.
 func (s *Store) ListImages(pkgID string) ([]model.Image, error) {
 	rows, err := s.db.Query(`SELECT id,pkg_id,service,location,COALESCE(origin_ref,''),COALESCE(current_ref,''),
-		COALESCE(current_tag,''),COALESCE(current_digest,''),COALESCE(check_repo,''),COALESCE(pull_ref,''),
-		COALESCE(policy,''),COALESCE(policy_json,''),source_override,version_source,enabled,auto_apply,
-		COALESCE(latest_ref,''),COALESCE(latest_digest,''),COALESCE(status,''),COALESCE(error,''),
-		last_checked_at FROM images WHERE pkg_id=? ORDER BY service, location`, pkgID)
+		COALESCE(current_tag,''),COALESCE(current_digest,''),COALESCE(check_repo,''),COALESCE(check_tag,''),
+		COALESCE(pull_ref,''),COALESCE(policy,''),COALESCE(policy_json,''),source_override,version_source,
+		enabled,auto_apply,COALESCE(latest_ref,''),COALESCE(latest_digest,''),COALESCE(status,''),
+		COALESCE(error,''),last_checked_at FROM images WHERE pkg_id=? ORDER BY service, location`, pkgID)
 	if err != nil {
 		return nil, err
 	}
@@ -307,9 +368,9 @@ func (s *Store) ListImages(pkgID string) ([]model.Image, error) {
 		var im model.Image
 		var enabled, auto, override, verSrc int
 		if err := rows.Scan(&im.ID, &im.PkgID, &im.Service, &im.Location, &im.OriginRef, &im.CurrentRef,
-			&im.CurrentTag, &im.CurrentDigest, &im.CheckRepo, &im.PullRef, &im.Policy, &im.PolicyJSON,
-			&override, &verSrc, &enabled, &auto, &im.LatestRef, &im.LatestDigest, &im.Status, &im.Error,
-			&im.LastChecked); err != nil {
+			&im.CurrentTag, &im.CurrentDigest, &im.CheckRepo, &im.CheckTag, &im.PullRef, &im.Policy,
+			&im.PolicyJSON, &override, &verSrc, &enabled, &auto, &im.LatestRef, &im.LatestDigest,
+			&im.Status, &im.Error, &im.LastChecked); err != nil {
 			return nil, err
 		}
 		im.Enabled, im.AutoApply = enabled != 0, auto != 0
@@ -329,10 +390,10 @@ func (s *Store) SaveImage(im model.Image) error {
 
 // SetImageSource records a user-provided upstream source and marks the row as
 // overridden so a later inventory scan keeps it.
-func (s *Store) SetImageSource(pkgID string, id int64, originRef, checkRepo, pullRef, currentTag, policy, policyJSON string) error {
-	_, err := s.db.Exec(`UPDATE images SET origin_ref=?, check_repo=?, pull_ref=?, current_tag=?,
+func (s *Store) SetImageSource(pkgID string, id int64, originRef, checkRepo, checkTag, pullRef, policy, policyJSON string) error {
+	_, err := s.db.Exec(`UPDATE images SET origin_ref=?, check_repo=?, check_tag=?, pull_ref=?,
 		policy=?, policy_json=?, source_override=1, status='OK', error='' WHERE id=? AND pkg_id=?`,
-		originRef, checkRepo, pullRef, currentTag, policy, policyJSON, id, pkgID)
+		originRef, checkRepo, checkTag, pullRef, policy, policyJSON, id, pkgID)
 	return err
 }
 
@@ -363,7 +424,8 @@ func (s *Store) EnsureVersionSource(pkgID string) error {
 	if src {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT id, COALESCE(current_tag,'') FROM images WHERE pkg_id=? ORDER BY id`, pkgID)
+	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(check_tag,''), COALESCE(current_tag,''))
+		FROM images WHERE pkg_id=? ORDER BY id`, pkgID)
 	if err != nil {
 		return err
 	}

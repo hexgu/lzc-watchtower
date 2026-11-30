@@ -56,6 +56,7 @@ export const reasonLabels: Record<string, string> = {
 };
 
 export const policyLabels: Record<string, string> = {
+  channel: '跟随浮动 Tag',
   digest: '按 digest',
   semver: '语义版本',
   regex: '正则',

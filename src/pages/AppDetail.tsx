@@ -310,7 +310,10 @@ export default function AppDetail(props: { id: string }) {
                                     </Button>
                                   </div>
                                   <Show when={im.checkRepo} fallback={<div class="wt-cell-sub" style={{ color: 'var(--wt-warn)' }}>需要配置上游镜像</div>}>
-                                    <div class="wt-cell-sub">检测 {im.checkRepo}</div>
+                                    <div class="wt-cell-sub">
+                                      检测 {im.checkRepo}
+                                      {im.checkTag ? `:${im.checkTag}` : ''}
+                                    </div>
                                     <div class="wt-cell-sub">写入 {im.pullRef}</div>
                                   </Show>
                                 </div>

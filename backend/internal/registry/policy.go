@@ -10,10 +10,11 @@ import (
 
 // PolicyKind are the supported tag-selection strategies.
 const (
-	PolicyDigest = "digest"
-	PolicySemver = "semver"
-	PolicyRegex  = "regex"
-	PolicyPinned = "pinned"
+	PolicyChannel = "channel"
+	PolicyDigest  = "digest"
+	PolicySemver  = "semver"
+	PolicyRegex   = "regex"
+	PolicyPinned  = "pinned"
 )
 
 // Policy controls how the latest tag is chosen.
@@ -77,7 +78,7 @@ func cmpNums(a, b []int) int {
 // available tags. An empty result means no better tag was found.
 func (p Policy) Select(current string, tags []string) (string, error) {
 	switch p.Kind {
-	case PolicyPinned:
+	case PolicyPinned, PolicyChannel:
 		return "", nil
 	case PolicyDigest:
 		// The tag is fixed; freshness is decided by digest, not by a new tag.
@@ -187,28 +188,41 @@ func isPrerelease(suffix string) bool {
 	return false
 }
 
-// channelTags are moving aliases: the tag stays, the digest advances.
-var channelTags = map[string]bool{
-	"latest": true, "stable": true, "edge": true, "main": true, "master": true,
-	"nightly": true, "dev": true, "develop": true, "testing": true, "rolling": true,
+// channelPrefixes are moving alias families: latest, latest-pg17, stable-alpine.
+var channelPrefixes = []string{
+	"latest", "stable", "edge", "main", "master",
+	"nightly", "dev", "develop", "testing", "rolling",
+}
+
+func channelPrefix(tag string) (string, bool) {
+	lower := strings.ToLower(tag)
+	for _, p := range channelPrefixes {
+		if lower == p || strings.HasPrefix(lower, p+"-") {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // DefaultPolicy guesses a sensible policy for a tag.
 func DefaultPolicy(tag string) Policy {
 	t := strings.ToLower(strings.TrimSpace(tag))
-	if t == "" || channelTags[t] {
-		return Policy{Kind: PolicyDigest}
+	if t == "" {
+		return Policy{Kind: PolicyChannel}
+	}
+	if _, ok := channelPrefix(t); ok {
+		return Policy{Kind: PolicyChannel}
 	}
 	v, ok := parseSemver(tag)
 	if !ok || !versionSuffix(v.suffix) {
 		return Policy{Kind: PolicyPinned}
 	}
 	// A major-only tag such as 16 or 16-alpine is a moving alias for the
-	// newest release in that line; only a digest check sees it change.
-	// Dated snapshots (240915) and prereleases (16beta1) stay pinned.
+	// newest release in that line. Dated snapshots (240915) and prereleases
+	// (16beta1) stay pinned.
 	if len(v.nums) == 1 {
 		if v.nums[0] < 1000 {
-			return Policy{Kind: PolicyDigest}
+			return Policy{Kind: PolicyChannel}
 		}
 		return Policy{Kind: PolicyPinned}
 	}

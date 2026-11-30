@@ -161,23 +161,40 @@ func TestExplicitUpstreamTagWins(t *testing.T) {
 			t.Fatalf("save %s: %d %s", upstream, resp.StatusCode, buf.String())
 		}
 	}
-	// A bare repository borrows the app version (store cache refs).
+	// A bare repository borrows the app version (store cache refs), but the
+	// installed LPK tag stays current until an update applies.
 	put("docker.io/linuxserver/transmission")
 	img = appImage(t, ts, pkg)
-	if img.CurrentTag != "4.1.4" || img.Policy != registry.PolicyRegex {
-		t.Fatalf("bare repo = tag %q policy %q", img.CurrentTag, img.Policy)
+	if img.CheckTag != "4.1.4" || img.Policy != registry.PolicyRegex {
+		t.Fatalf("bare repo = check tag %q policy %q", img.CheckTag, img.Policy)
 	}
-	// An explicit tag is used verbatim, even though the app version is 4.1.4.
+	if img.CurrentTag != "81f735fafaa405a3" {
+		t.Fatalf("installed tag changed to %q", img.CurrentTag)
+	}
+	// An explicit floating tag is used verbatim and tracks as a channel.
 	put("docker.io/library/postgres:16-alpine")
 	img = appImage(t, ts, pkg)
-	if img.CurrentTag != "16-alpine" {
-		t.Fatalf("current tag = %q, want 16-alpine", img.CurrentTag)
+	if img.CheckTag != "16-alpine" {
+		t.Fatalf("check tag = %q, want 16-alpine", img.CheckTag)
 	}
-	if img.Policy != registry.PolicyDigest {
-		t.Fatalf("policy = %q, want digest", img.Policy)
+	if img.Policy != registry.PolicyChannel {
+		t.Fatalf("policy = %q, want channel", img.Policy)
 	}
 	if want := "docker.1ms.run/library/postgres:16-alpine"; img.PullRef != want {
 		t.Fatalf("pull ref = %q, want %q", img.PullRef, want)
+	}
+	// latest-style aliases are channels too.
+	put("docker.io/paradedb/paradedb:latest-pg17")
+	img = appImage(t, ts, pkg)
+	if img.CheckTag != "latest-pg17" || img.Policy != registry.PolicyChannel {
+		t.Fatalf("latest alias = check tag %q policy %q", img.CheckTag, img.Policy)
+	}
+	// Re-saving a bare repository keeps the configured alias instead of
+	// replacing it with the app version.
+	put("docker.io/paradedb/paradedb")
+	img = appImage(t, ts, pkg)
+	if img.CheckTag != "latest-pg17" {
+		t.Fatalf("bare re-save changed check tag to %q", img.CheckTag)
 	}
 }
 

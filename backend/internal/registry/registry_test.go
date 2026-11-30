@@ -48,11 +48,12 @@ func TestSemverSelect(t *testing.T) {
 
 func TestDefaultPolicy(t *testing.T) {
 	cases := map[string]string{
-		"latest":              PolicyDigest,
-		"stable":              PolicyDigest,
-		"nightly":             PolicyDigest,
-		"16-alpine":           PolicyDigest, // postgres:16-alpine moves within 16.x
-		"16":                  PolicyDigest,
+		"latest":              PolicyChannel,
+		"stable":              PolicyChannel,
+		"nightly":             PolicyChannel,
+		"latest-pg17":         PolicyChannel,
+		"16-alpine":           PolicyChannel, // postgres:16-alpine moves within 16.x
+		"16":                  PolicyChannel,
 		"1.27-slim":           PolicySemver,
 		"240915":              PolicyPinned, // dated snapshot
 		"pg16":                PolicyPinned,
@@ -152,5 +153,79 @@ func TestTagsFollowRelativeNextLink(t *testing.T) {
 	}
 	if len(tags) != 3 {
 		t.Fatalf("tags = %v", tags)
+	}
+}
+
+func TestChannelCandidates(t *testing.T) {
+	cases := []struct {
+		alias string
+		tags  []string
+		want  string
+	}{
+		{
+			"latest-pg17",
+			[]string{"0.26.0-pg17", "0.27.1-pg17", "0.27.0-pg17", "0.27.1-pg18", "latest-pg17"},
+			"0.27.1-pg17",
+		},
+		{
+			"16-alpine",
+			[]string{"16.16-alpine", "16.15-alpine", "16.16-alpine3.23", "17.0-alpine", "16-alpine"},
+			"16.16-alpine",
+		},
+		{
+			"16",
+			[]string{"16.16", "16.15", "17.0", "16"},
+			"16.16",
+		},
+		{
+			"latest",
+			[]string{"2.0.0", "1.2.3", "latest", "1.2.3-rc1"},
+			"2.0.0",
+		},
+	}
+	for _, c := range cases {
+		got := channelCandidates(c.alias, c.tags)
+		if len(got) == 0 || got[0] != c.want {
+			t.Fatalf("channelCandidates(%q) = %v, want first %q", c.alias, got, c.want)
+		}
+	}
+}
+
+func TestResolveChannelToConcreteTag(t *testing.T) {
+	digests := map[string]string{
+		"latest-pg17": "sha256:new",
+		"0.27.1-pg17": "sha256:new",
+		"0.27.0-pg17": "sha256:old",
+	}
+	tags := []string{"latest-pg17", "0.27.0-pg17", "0.27.1-pg17"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tags/list"):
+			json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			tag := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			dg, ok := digests[tag]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Docker-Content-Digest", dg)
+			w.Header().Set("Content-Type", manifestAccept)
+			fmt.Fprint(w, `{"schemaVersion":2}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	ref, _ := ParseRef(host + "/paradedb/paradedb:latest-pg17")
+	res, err := NewClient(RegistryConfig{}).Resolve(context.Background(), ref, Policy{Kind: PolicyChannel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Tag != "0.27.1-pg17" || res.Digest != "sha256:new" {
+		t.Fatalf("resolution = %+v", res)
 	}
 }

@@ -93,8 +93,8 @@ func TestVersionSourceSkipsFloatingTags(t *testing.T) {
 		if im.VersionSource {
 			t.Fatalf("floating tag %q must not be the version source", im.CurrentTag)
 		}
-		if im.Service == "db" && im.Policy != registry.PolicyDigest {
-			t.Fatalf("16-alpine policy = %q, want digest", im.Policy)
+		if im.Service == "db" && im.Policy != registry.PolicyChannel {
+			t.Fatalf("16-alpine policy = %q, want channel", im.Policy)
 		}
 	}
 }

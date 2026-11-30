@@ -33,6 +33,7 @@ export interface ImageInfo {
   currentTag: string;
   currentDigest: string;
   checkRepo: string;
+  checkTag?: string;
   pullRef: string;
   policy: string;
   policyJson?: string;

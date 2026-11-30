@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hexgu/lzc-watchtower/internal/model"
+	"github.com/hexgu/lzc-watchtower/internal/registry"
 )
 
 func TestStoreRoundTrip(t *testing.T) {
@@ -71,10 +72,10 @@ func TestSourceOverrideSurvivesRescan(t *testing.T) {
 		t.Fatalf("images=%v err=%v", imgs, err)
 	}
 	id := imgs[0].ID
-	if err := s.SetImageSource(pkg, id, base.OriginRef, "docker.1ms.run/x/web", "docker.1ms.run/x/web:4.1.4", "4.1.4", "regex", `{"kind":"regex","regex":"x"}`); err != nil {
+	if err := s.SetImageSource(pkg, id, base.OriginRef, "docker.1ms.run/x/web", "4.1.4", "docker.1ms.run/x/web:4.1.4", "regex", `{"kind":"regex","regex":"x"}`); err != nil {
 		t.Fatal(err)
 	}
-	// A rescan must not wipe the user's source or baseline tag.
+	// A rescan must not wipe the user's source or upstream tag.
 	rescan := base
 	rescan.OriginRef = "registry.lazycat.cloud/x/web:def456"
 	rescan.CurrentRef = "registry.lazycat.cloud/x/web:def456"
@@ -85,11 +86,12 @@ func TestSourceOverrideSurvivesRescan(t *testing.T) {
 	}
 	imgs, _ = s.ListImages(pkg)
 	im := imgs[0]
-	if im.CheckRepo != "docker.1ms.run/x/web" || im.PullRef != "docker.1ms.run/x/web:4.1.4" || im.CurrentTag != "4.1.4" || im.Policy != "regex" || !im.SourceOverride {
+	if im.CheckRepo != "docker.1ms.run/x/web" || im.CheckTag != "4.1.4" ||
+		im.PullRef != "docker.1ms.run/x/web:4.1.4" || im.Policy != "regex" || !im.SourceOverride {
 		t.Fatalf("source override lost: %+v", im)
 	}
-	if im.OriginRef != "registry.lazycat.cloud/x/web:def456" {
-		t.Fatalf("origin ref not updated: %q", im.OriginRef)
+	if im.OriginRef != "registry.lazycat.cloud/x/web:def456" || im.CurrentTag != "def456" {
+		t.Fatalf("installed ref not refreshed: %+v", im)
 	}
 }
 
@@ -208,5 +210,76 @@ func TestEnsureVersionSourceSkipsFloatingTags(t *testing.T) {
 	imgs, _ = s.ListImages(onlyFloating)
 	if imgs[0].VersionSource {
 		t.Fatal("floating tag must not become the version source")
+	}
+}
+
+func TestMigrateCheckTagAndChannelPolicy(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.ReplaceImages(pkg, []model.Image{{
+		Service: "db", Location: "manifest",
+		OriginRef: "registry.lazycat.cloud/x/db:abc123", CurrentRef: "registry.lazycat.cloud/x/db:abc123",
+		CurrentTag: "latest-pg17", CheckRepo: "docker.io/paradedb/paradedb",
+		PullRef: "docker.1ms.run/paradedb/paradedb:latest-pg17",
+		Policy:  "pinned", SourceOverride: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM settings WHERE key IN ('check_tag_v1','channel_policy_v1')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	imgs, err := s.ListImages(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imgs[0].CheckTag != "latest-pg17" {
+		t.Fatalf("check tag = %q, want latest-pg17", imgs[0].CheckTag)
+	}
+	if imgs[0].Policy != registry.PolicyChannel {
+		t.Fatalf("policy = %q, want channel", imgs[0].Policy)
+	}
+}
+
+func TestRescanKeepsDigestForSameRef(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pkg := "cloud.lazycat.app.demo"
+	base := model.Image{Service: "db", Location: "manifest",
+		OriginRef: "docker.1ms.run/x/db:0.27.1-pg17", CurrentRef: "docker.1ms.run/x/db:0.27.1-pg17",
+		CurrentTag: "0.27.1-pg17", CurrentDigest: "sha256:aaa"}
+	if err := s.ReplaceImages(pkg, []model.Image{base}); err != nil {
+		t.Fatal(err)
+	}
+	rescan := base
+	rescan.CurrentDigest = ""
+	if err := s.ReplaceImages(pkg, []model.Image{rescan}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ := s.ListImages(pkg)
+	if imgs[0].CurrentDigest != "sha256:aaa" {
+		t.Fatalf("digest not kept for same ref: %q", imgs[0].CurrentDigest)
+	}
+	rescan.CurrentRef = "docker.1ms.run/x/db:0.28.0-pg17"
+	rescan.CurrentTag = "0.28.0-pg17"
+	if err := s.ReplaceImages(pkg, []model.Image{rescan}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ = s.ListImages(pkg)
+	if imgs[0].CurrentDigest != "" {
+		t.Fatalf("digest kept for a new ref: %q", imgs[0].CurrentDigest)
 	}
 }

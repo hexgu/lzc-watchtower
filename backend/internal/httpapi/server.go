@@ -332,30 +332,33 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		local, _, _ := engine.RegistryView(s.eng).MapRef(ref)
-		originVersion := registry.IsVersionTag(target.CurrentTag)
 		// A tag typed by the operator wins verbatim. Only a bare repository
 		// borrows the app version, which is the shape of store cache refs.
 		explicitTag := hasExplicitTag(body.UpstreamRef)
-		baseline := target.CurrentTag
+		checkTag := target.CheckTag
+		if checkTag == "" {
+			checkTag = target.CurrentTag
+		}
 		if explicitTag && ref.Tag != "" {
-			baseline = ref.Tag
+			checkTag = ref.Tag
 		}
-		if baseline == "" {
-			baseline = "latest"
+		if checkTag == "" {
+			checkTag = "latest"
 		}
-		if !explicitTag && !registry.IsVersionTag(baseline) && app != nil && registry.IsVersionTag(app.Version) {
-			baseline = app.Version
+		if !explicitTag && target.CheckTag == "" && !registry.IsVersionTag(checkTag) &&
+			app != nil && registry.IsVersionTag(app.Version) {
+			checkTag = app.Version
 		}
 		policy, policyJSON := target.Policy, target.PolicyJSON
 		switch {
-		case explicitTag || !registry.IsVersionTag(baseline):
-			p := registry.DefaultPolicy(baseline)
+		case explicitTag || !registry.IsVersionTag(checkTag):
+			p := registry.DefaultPolicy(checkTag)
 			policy, policyJSON = p.Kind, ""
-		case !originVersion || policy == "" || policy == registry.PolicyPinned:
+		case policy == "" || policy == registry.PolicyPinned:
 			policy = registry.PolicyRegex
 			policyJSON = `{"kind":"regex","regex":"^(?P<version>[vV]?\\d+(?:\\.\\d+)*)"}`
 		}
-		pull := local.WithTag(baseline).String()
+		pull := local.WithTag(checkTag).String()
 		if body.PullRef != "" {
 			pr, err := registry.ParseRef(body.PullRef)
 			if err != nil {
@@ -363,17 +366,17 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if pr.Tag == "" && pr.Digest == "" {
-				pr = pr.WithTag(baseline)
+				pr = pr.WithTag(checkTag)
 			}
 			pull = pr.String()
 		}
-		if err := s.st.SetImageSource(pkgID, target.ID, target.OriginRef, ref.Name(), pull, baseline, policy, policyJSON); err != nil {
+		if err := s.st.SetImageSource(pkgID, target.ID, target.OriginRef, ref.Name(), checkTag, pull, policy, policyJSON); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 		target.CheckRepo = ref.Name()
+		target.CheckTag = checkTag
 		target.PullRef = pull
-		target.CurrentTag = baseline
 		target.Policy = policy
 		target.PolicyJSON = policyJSON
 		target.SourceOverride = true

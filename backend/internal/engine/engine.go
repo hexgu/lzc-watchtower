@@ -237,7 +237,10 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 				continue
 			}
 			local, _, _ := e.registryCfg().MapRef(cr)
-			tag := im.CurrentTag
+			tag := im.CheckTag
+			if tag == "" {
+				tag = im.CurrentTag
+			}
 			if tag == "" {
 				tag = "latest"
 			}
@@ -251,7 +254,8 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 			local, _, _ := e.registryCfg().MapRef(cur)
 			checkRef = local
 		}
-		res, err := e.reg.Resolve(ctx, checkRef, imagePolicy(im))
+		policy := imagePolicy(im)
+		res, err := e.reg.Resolve(ctx, checkRef, policy)
 		if err != nil {
 			e.st.SetImageCheck(im.ID, "", "", "ERROR", registry.Classify(err), now)
 			e.hub.Publish("check", map[string]any{"pkgId": pkgID, "service": im.Service, "error": registry.Classify(err)})
@@ -262,13 +266,44 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 			latestRef = res.Ref.String()
 			e.st.SetImageCheck(im.ID, latestRef, res.Digest, "OK", "", now)
 		}
-		if res != nil && im.CurrentDigest == "" && res.Tag == im.CurrentTag {
+		if res != nil && policy.Kind == registry.PolicyChannel {
+			// Resolve the installed reference every time: a digest recorded by
+			// an older version may describe the upstream alias, not the LPK.
+			curDg, ok := e.installedDigest(ctx, im)
+			if ok {
+				if im.CurrentDigest != curDg {
+					e.st.SetImageDigest(pkgID, im.Service, im.Location, im.CurrentTag, curDg)
+				}
+				im.CurrentDigest = curDg
+				if curDg == res.Digest {
+					continue
+				}
+			} else {
+				// A cache-hash tag cannot be verified; drop a stale digest so
+				// the diff does not claim the installed content already matches.
+				if im.CurrentDigest != "" && !registry.IsVersionTag(im.CurrentTag) {
+					e.st.SetImageDigest(pkgID, im.Service, im.Location, im.CurrentTag, "")
+				}
+				im.CurrentDigest = ""
+			}
+			if res.Tag == checkRef.Tag {
+				// The alias has no concrete tag; rewriting the same tag would
+				// not make the platform pull it again.
+				if ok {
+					e.st.SetImageCheck(im.ID, latestRef, res.Digest, "NO_CONCRETE_TAG", "", now)
+				}
+				continue
+			}
+			if ok && res.Tag == im.CurrentTag {
+				e.st.SetImageCheck(im.ID, latestRef, res.Digest, "TAG_UNCHANGED", "", now)
+				continue
+			}
+		} else if res != nil && im.CurrentDigest == "" && res.Tag == im.CurrentTag {
 			// First observation of a fixed tag: record its digest as the baseline,
 			// without discarding the configured pull reference.
 			e.st.SetImageDigest(pkgID, im.Service, im.Location, im.CurrentTag, res.Digest)
 			continue
-		}
-		if res == nil || sameImage(im, res) {
+		} else if res == nil || sameImage(im, res) {
 			continue
 		}
 		toRef := pullRefFor(im, res)
@@ -800,6 +835,20 @@ func buildImageUpdates(pkg *lpk.Package, imgs []model.Image, changes []model.Ima
 		out = append(out, lpk.ImageUpdate{Path: path, Service: ch.Service, Location: ch.Location, NewRef: ch.ToRef})
 	}
 	return out, nil
+}
+
+// installedDigest resolves the digest of the reference currently in the LPK.
+func (e *Engine) installedDigest(ctx context.Context, im model.Image) (string, bool) {
+	cur, err := registry.ParseRef(im.CurrentRef)
+	if err != nil {
+		return "", false
+	}
+	local, _, _ := e.registryCfg().MapRef(cur)
+	dg, err := e.reg.Digest(ctx, local)
+	if err != nil || dg == "" {
+		return "", false
+	}
+	return dg, true
 }
 
 func sameImage(im model.Image, res *registry.Resolution) bool {

@@ -39,7 +39,7 @@
 | 支持性判定 | 无本地 LPK、内嵌镜像、模板化镜像、多实例、更新器自身 |
 | 追踪选择 | 逐应用开关，新应用默认不追踪；只有开启的应用参与定时检查 |
 | 上游镜像覆盖 | 商店缓存镜像（`registry.lazycat.cloud`）可指定官方上游，检测走镜像、写回 LPK |
-| 镜像追踪 | 逐服务策略：`digest` / `semver` / `regex` / `pinned`；`16-alpine` 这类浮动 tag 自动按 digest 跟随 |
+| 镜像追踪 | 逐服务策略：`channel` / `digest` / `semver` / `regex` / `pinned`；`17-alpine`、`latest-pg17` 这类浮动 tag 自动落成具体 tag |
 | 镜像源映射 | `docker.io → docker.1ms.run`、`ghcr.io → ghcr.nju.edu.cn`，只改写 registry，保留仓库路径 |
 | 候选与 diff | 旧引用 → 新引用、digest、major 跳变、风险级别 |
 | LPK 重打包 | 保留容器格式、注释、引号、条目顺序与权限；版本来源只认完整版本 tag（如 `1.5.2`），运行环境镜像不会改写应用版本 |
@@ -94,7 +94,7 @@ sh build.sh
 
 ```bash
 lzc-cli project lint
-lzc-cli project release -o watchtower-0.3.3.lpk
+lzc-cli project release -o watchtower-0.3.4.lpk
 lzc-cli app install watchtower-0.3.3.lpk
 ```
 
@@ -144,9 +144,10 @@ lzc-docker logs --tail 100 cloudlazycatappwatchtower-app-1
 
 1. 输入 `docker.io/linuxserver/transmission`（或 `ghcr.io/owner/repo`），点「保存源」。
 2. 保存后应用自动变为「支持」并加入追踪；检测源保存官方地址 `docker.io/linuxserver/transmission`，运行时按镜像源映射，写回镜像默认也是镜像站地址。
-3. 输入里带 tag 时以该 tag 为准，例如 `docker.io/library/postgres:16-alpine` 会原样写入 `:16-alpine`；不带 tag 时才回落到应用版本。
-4. 若不想经过镜像站，可在同一输入框填写带 tag 的写入地址，或直接改「策略」。
-5. 「版本来源」单选决定应用版本取哪个镜像的 Docker tag（只会自动选 `x.y.z` 这类完整版本 tag；`latest`、`16-alpine` 等浮动 tag 不会成为版本来源）。
+3. 输入里带 tag 时以该 tag 为准，例如 `docker.io/library/postgres:16-alpine` 会保存为上游 `16-alpine`；不带 tag 时才回落到应用版本。
+4. 上游 tag 保存在 `checkTag`，LPK 里的 `currentTag` 不会被改写；只有真正安装更新时才改写入引用。
+5. 若不想经过镜像站，可在同一输入框填写带 tag 的写入地址，或直接改「策略」。
+6. 「版本来源」单选决定应用版本取哪个镜像的 Docker tag（只会自动选 `x.y.z` 这类完整版本 tag；`latest`、`16-alpine` 等浮动 tag 不会成为版本来源）。
 
 API 等价操作：
 
@@ -169,12 +170,24 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 | --- | --- | --- |
 | `1.2.3`、`v1.2.3`、`4.1.4-r0` | `semver` | 同 major 内取最大，prefix/suffix 必须一致 |
 | `1.2`、`16.6` 等 | `semver` | 按数字元组比较，同 major 内取最大 |
-| `16`、`16-alpine`、`latest`、`stable`、`nightly` | `digest` | tag 不变，digest 变即更新；`postgres:16-alpine` 属于这一类 |
-| `240915`、`81f735…`、`pg16` | `pinned` | 视为固定快照；可在镜像表里手动改成 `digest` 或 `semver` |
+| `16`、`16-alpine`、`latest`、`stable`、`latest-pg17` | `channel` | 跟随浮动别名；更新时解析成同 digest 的最新具体 tag 写回（如 `latest-pg17` → `0.27.1-pg17`），保证 tag 变化 |
+| `240915`、`81f735…`、`pg16` | `pinned` | 视为固定快照；可在镜像表里手动改成 `channel`、`digest` 或 `semver` |
+| 手动选择 | `digest` | 固定 tag、按 digest 检测，写回 `tag@sha256:…`；懒猫微服对同 tag 不重新拉取，优先用 `channel` |
 
 显式填写上游 tag 后，策略会按该 tag 重新判定；之后仍可在「更新策略」里覆盖。
 
+> **懒猫微服只在镜像 tag 变化时重新拉取。** `channel` 策略因此不会把浮动别名原样写回：它会解析别名的 digest，找到指向同一 manifest 的最新具体 tag（例如 `latest-pg17` → `0.27.1-pg17`、`16-alpine` → `16.16-alpine`），用新 tag 触发平台拉取。
+
 ## 验证状态
+
+### 0.3.4 浮动别名落成具体 tag（2026-11-30）
+
+- 新增 `channel` 策略：`latest-pg17`、`16-alpine` 等别名解析到同 digest 的最新具体 tag（实测 `latest-pg17` → `0.27.1-pg17`、`16-alpine` → `16.16-alpine`）。
+- 上游 tag 与 LPK 当前 tag 拆开：`checkTag` 保存要跟随的别名，`currentTag` 始终是 LPK 里的引用；更新安装后仍继续跟随原别名。
+- 引擎按已安装引用的 digest 判断：内容一致时 `UP_TO_DATE`，别名移动时生成 tag 真正变化的候选；无具体 tag 时不再生成同 tag 的无效候选。
+- 迁移：旧的 `source_override` 行回填 `check_tag`，并把 `digest`/`pinned` 的浮动 tag 一次性切成 `channel`。
+- 测试：真实镜像站 `TestLiveChannelAliases` 通过；演示模式 `latest-pg17 → 0.27.1-pg17` 生成候选并重打包；后端 `go test ./...`、前端 16 tests 通过。
+- 真实微服 `jarrylab`：`lobehub` 的 postgres 识别为 `channel` / `latest-pg17`，与已安装的 `0.27.1-pg17` 同 digest，检查返回 `UP_TO_DATE`；`airtrail` 的 db 别名 `16-alpine` 生成候选 `registry.lazycat.cloud/...:dea288… → docker.1ms.run/library/postgres:16.16-alpine`，tag 真正变化。
 
 ### 0.3.3 非主镜像与浮动 tag（2026-11-30）
 
@@ -266,11 +279,11 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 
 以下取决于目标 lzcos 版本与平台行为，代码中已留出开关，但未在真实微服上验证：
 
-1. 同包同版本覆盖安装是否真的重装；`+upd.N` 是否被接受。
+1. 同包同版本覆盖安装：0.3.3 实测同版本重装成功（容器重建、二进制时间戳更新）；`+upd.N` 是否被接受仍未验证。
 2. 平台是否接受剥离签名的重打包包。
 3. 后台定时调用 `InstallLPK` 时，保存的管理员 UID 是否具备安装权限。
 4. `compose_override` 挂载 `/lzcsys/...` 的兼容性；官方明确提示该路径布局可能变化，商店审核可能要求说明。
-5. 镜像 tag 改写后平台是否必定重新拉取镜像。
+5. 已确认 tag 不变时平台不会重新拉取；`channel` 策略用具体 tag 变化来触发。具体 lzcos 版本的拉取时机仍需现场观察。
 
 ## 规范校准
 

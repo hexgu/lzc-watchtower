@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -191,5 +192,81 @@ func TestCheckDigestPolicyKeepsPullRef(t *testing.T) {
 	}
 	if imgs[0].CurrentDigest != "sha256:aaa" {
 		t.Fatalf("baseline digest = %q", imgs[0].CurrentDigest)
+	}
+}
+
+func TestChannelMovesToConcreteTag(t *testing.T) {
+	digests := map[string]string{
+		"latest-pg17": "sha256:d1",
+		"0.27.1-pg17": "sha256:d1",
+		"0.28.0-pg17": "sha256:d2",
+	}
+	tags := []string{"latest-pg17", "0.27.1-pg17", "0.28.0-pg17"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tags/list"):
+			json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			tag := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			dg, ok := digests[tag]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Docker-Content-Digest", dg)
+			fmt.Fprint(w, `{"schemaVersion":2}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	e := newTestEngine(t)
+	pkg := "cloud.lazycat.app.demo"
+	if err := e.st.UpsertApp(model.App{PkgID: pkg, Version: "0.0.0", Supported: true}); err != nil {
+		t.Fatal(err)
+	}
+	repo := host + "/paradedb/paradedb"
+	if err := e.st.ReplaceImages(pkg, []model.Image{{
+		Service: "db", Location: "manifest",
+		OriginRef: repo + ":0.27.1-pg17", CurrentRef: repo + ":0.27.1-pg17", CurrentTag: "0.27.1-pg17",
+		CheckRepo: repo, CheckTag: "latest-pg17", PullRef: repo + ":latest-pg17",
+		Policy: registry.PolicyChannel, SourceOverride: true, Enabled: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CheckApp(context.Background(), pkg); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ := e.st.ListImages(pkg)
+	if imgs[0].CurrentDigest != "sha256:d1" || imgs[0].CheckTag != "latest-pg17" {
+		t.Fatalf("after baseline: %+v", imgs[0])
+	}
+	if ups, _ := e.st.ListUpdates("AVAILABLE"); len(ups) != 0 {
+		t.Fatalf("up to date produced %d updates", len(ups))
+	}
+
+	// The alias moves; the update must change the tag, not just the digest.
+	digests["latest-pg17"] = "sha256:d2"
+	e.reg = registry.NewClient(registry.RegistryConfig{})
+	if _, err := e.CheckApp(context.Background(), pkg); err != nil {
+		t.Fatal(err)
+	}
+	ups, _ := e.st.ListUpdates("AVAILABLE")
+	if len(ups) != 1 {
+		t.Fatalf("updates = %d, want 1", len(ups))
+	}
+	var ch model.Changes
+	if err := json.Unmarshal([]byte(ups[0].ChangesJSON), &ch); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ch.Images[0].ToRef, repo+":0.28.0-pg17"; got != want {
+		t.Fatalf("to ref = %q, want %q", got, want)
+	}
+	if ch.FromVersion != ch.ToVersion {
+		t.Fatalf("sidecar channel changed version %q -> %q", ch.FromVersion, ch.ToVersion)
 	}
 }

@@ -35,8 +35,11 @@ type Image struct {
 	CurrentTag    string `json:"currentTag"`
 	CurrentDigest string `json:"currentDigest"`
 	CheckRepo     string `json:"checkRepo"`
-	PullRef       string `json:"pullRef"`
-	// Policy is one of digest | semver | regex | pinned.
+	// CheckTag is the upstream tag to follow when it differs from CurrentTag
+	// (source overrides). The LPK keeps CurrentTag until an update applies.
+	CheckTag string `json:"checkTag,omitempty"`
+	PullRef  string `json:"pullRef"`
+	// Policy is one of channel | digest | semver | regex | pinned.
 	Policy         string `json:"policy"`
 	PolicyJSON     string `json:"policyJson,omitempty"`
 	SourceOverride bool   `json:"sourceOverride"`

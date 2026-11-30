@@ -98,6 +98,20 @@ func (c *Client) Resolve(ctx context.Context, checkRef Ref, policy Policy) (*Res
 			return nil, err
 		}
 		return &Resolution{Ref: ref, Tag: tag, Digest: dg}, nil
+	case PolicyChannel:
+		dg, err := c.Digest(ctx, checkRef)
+		if err != nil {
+			return nil, err
+		}
+		tag, err := c.concreteChannelTag(ctx, checkRef, dg)
+		if err != nil {
+			return nil, err
+		}
+		if tag == "" {
+			// No concrete tag shares this digest; the alias is the only name.
+			return &Resolution{Ref: checkRef, Tag: checkRef.Tag, Digest: dg}, nil
+		}
+		return &Resolution{Ref: checkRef.WithTag(tag), Tag: tag, Digest: dg}, nil
 	case PolicyDigest:
 		dg, err := c.Digest(ctx, checkRef)
 		if err != nil {
