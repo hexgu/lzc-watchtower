@@ -1,0 +1,27 @@
+# Build output
+/content/
+/dist/
+*.lpk
+/.gocache/
+/.scratch/
+
+# Embedded frontend assets produced by build.sh
+backend/internal/web/dist/*
+!backend/internal/web/dist/placeholder.txt
+
+# Dependencies
+/node_modules
+
+# Environment
+.env
+.env*.local
+
+# Local agent tooling
+.agents/
+.claude/
+skills-lock.json
+
+# IDE / OS
+/.idea
+.DS_Store
+Thumbs.db
