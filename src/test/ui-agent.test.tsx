@@ -68,6 +68,28 @@ const sampleApps = [
     tracked: false,
     needsSource: 0,
   },
+  {
+    pkgId: 'cloud.lazycat.app.storecached',
+    version: '1.0.0',
+    ownerUid: 'uid-admin',
+    title: 'Store Cached App',
+    icon: '',
+    deployId: 'd3',
+    multiInstance: false,
+    subdomain: 'storecached',
+    domain: 'storecached.demo.heiyu.space',
+    lpkSha256: '098765fedcba4321',
+    format: 'v2',
+    signed: false,
+    supported: false,
+    unsupportedReason: 'embedded_image',
+    lastSeenAt: 1700000000,
+    lastCheckAt: 0,
+    nextCheckAt: 0,
+    imageCount: 0,
+    tracked: false,
+    needsSource: 0,
+  },
 ];
 
 const sampleUpdate = {
@@ -261,6 +283,7 @@ describe('Watchtower ui-sdk & agent integration', () => {
       expect(screen.getByText('Jellyfin')).toBeTruthy();
       expect(screen.getByText('Immich')).toBeTruthy();
     });
+    expect(screen.queryByText('Store Cached App')).toBeNull();
 
     assertAllControlsNamed();
 
@@ -284,6 +307,11 @@ describe('Watchtower ui-sdk & agent integration', () => {
     await vi.waitFor(() => {
       expect(calls.some((c) => c.url.includes('/tracking') && c.method === 'PATCH')).toBe(true);
     });
+
+    await user.click(screen.getByRole('radio', { name: '不支持' }));
+    flush();
+    expect(screen.queryByText('Jellyfin')).toBeNull();
+    expect(screen.getByText('Store Cached App')).toBeTruthy();
   });
 
   test('Settings exposes all controls to agent and updates adminUid and policy', async () => {

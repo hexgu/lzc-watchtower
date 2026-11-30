@@ -31,6 +31,8 @@ export default function Apps() {
     const f = filter();
 
     return list.filter((a) => {
+      // Unsupported LPKs are noise in the general list; the 不支持 tab owns them.
+      if (f === 'all' && !a.supported) return false;
       if (f === 'updatable' && !a.candidateId) return false;
       if (f === 'tracked' && !a.tracked) return false;
       if (f === 'needs_source' && a.needsSource <= 0) return false;
