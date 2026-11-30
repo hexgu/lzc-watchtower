@@ -1,193 +1,289 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
+import { Button } from '@ui-sdk/solid/button';
+import { Input, InputClear, InputGroup } from '@ui-sdk/solid/input';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@ui-sdk/solid/menu';
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/solid/segmented-control';
+import { Switch, SwitchThumb } from '@ui-sdk/solid/switch';
 import { api, type AppInfo } from '../api';
-import { Icon, Pill, Switch, createPoller } from '../components/ui';
+import { Icon } from '../components/Icons';
+import { AppAvatar, Banner, EmptyState, StatusPill, createPoller } from '../components/UiPrimitives';
 import { fmtTime, pkgShort, reasonLabels } from '../format';
+import { buildAppUrl, launchLightApp, openAppStoreDetail, triggerHaptic } from '../lib/lzc-client';
 import { navigate } from '../router';
+import { toaster } from '../store/watchtower';
+
+type AppFilter = 'all' | 'updatable' | 'tracked' | 'needs_source' | 'unsupported';
 
 export default function Apps() {
-  const p = createPoller(() => api.apps(), 6000);
-  const [q, setQ] = createSignal('');
-  const [busy, setBusy] = createSignal('');
+  const p = createPoller(() => api.apps(), 8000);
+  const [query, setQuery] = createSignal('');
+  const [filter, setFilter] = createSignal<AppFilter>('all');
+  const [busyId, setBusyId] = createSignal('');
   const [err, setErr] = createSignal('');
 
   const rows = createMemo<AppInfo[]>(() => {
     const list = p.data()?.apps ?? [];
-    const query = q().trim().toLowerCase();
-    if (!query) return list;
-    return list.filter(
-      (a) =>
-        a.title.toLowerCase().includes(query) ||
-        a.pkgId.toLowerCase().includes(query) ||
-        a.ownerUid.toLowerCase().includes(query),
-    );
+    const q = query().trim().toLowerCase();
+    const f = filter();
+
+    return list.filter((a) => {
+      if (f === 'updatable' && !a.candidateId) return false;
+      if (f === 'tracked' && !a.tracked) return false;
+      if (f === 'needs_source' && a.needsSource <= 0) return false;
+      if (f === 'unsupported' && a.supported) return false;
+      if (!q) return true;
+      return (
+        a.title.toLowerCase().includes(q) ||
+        a.pkgId.toLowerCase().includes(q) ||
+        a.ownerUid.toLowerCase().includes(q)
+      );
+    });
   });
 
-  const check = async (pkgId: string) => {
-    setBusy(pkgId);
+  const checkOne = async (a: AppInfo) => {
+    setBusyId(a.pkgId);
     setErr('');
     try {
-      await api.check(pkgId);
+      const res = await api.check(a.pkgId);
       await p.reload();
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+      triggerHaptic('tick');
+      if (res.updateId) {
+        toaster.info(`${a.title || pkgShort(a.pkgId)} 发现更新`, {
+          description: '可前往查看差异并批准',
+          action: { label: '查看', onAction: () => navigate(`/updates/${res.updateId}`) },
+        });
+      } else {
+        toaster.success(`${a.title || pkgShort(a.pkgId)} 已是最新`);
+      }
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy('');
+      setBusyId('');
     }
   };
 
   const toggleTrack = async (a: AppInfo, enabled: boolean) => {
-    setBusy(a.pkgId);
+    setBusyId(a.pkgId);
     setErr('');
     try {
       await api.tracking(a.pkgId, { enabled });
       await p.reload();
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+      triggerHaptic('tick');
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy('');
+      setBusyId('');
     }
   };
 
   return (
     <div>
-      <div class="topbar">
+      <div class="wt-topbar">
         <div>
-          <h1 class="page-title">应用</h1>
-          <div class="page-sub">已安装应用、支持性与可追踪镜像</div>
+          <h1 class="wt-topbar-title">应用</h1>
+          <div class="wt-topbar-sub">已安装应用、镜像追踪开关、支持性诊断与快捷启动</div>
         </div>
-        <div class="top-actions">
-          <input
-            class="input"
-            style={{ width: '240px' }}
-            placeholder="搜索名称 / 包 ID / owner"
-            value={q()}
-            onInput={(e) => setQ(e.currentTarget.value)}
-          />
-          <button class="btn" onClick={() => p.reload()} disabled={p.loading()}>
-            <Icon name="refresh" /> 刷新
-          </button>
+        <div class="wt-actions">
+          <div style={{ 'min-inline-size': 'min(100%, 260px)' }}>
+            <InputGroup>
+              <Icon name="search" size={15} />
+              <Input
+                type="search"
+                aria-label="搜索应用"
+                placeholder="搜索名称 / 包 ID / owner"
+                value={query()}
+                onValueChange={(v) => setQuery(v)}
+              />
+              <InputClear aria-label="清空搜索">
+                <Icon name="x" size={13} />
+              </InputClear>
+            </InputGroup>
+          </div>
+          <Button onClick={() => p.reload()} pendingAnnouncement="正在刷新应用列表">
+            <span data-show="idle" aria-hidden="true" style={{ display: 'inline-flex' }}>
+              <Icon name="refresh" size={15} />
+            </span>
+            <span data-show="pending" class="wt-spin" aria-hidden="true" />
+            刷新
+          </Button>
         </div>
       </div>
 
+      <div style={{ 'margin-bottom': '1rem' }}>
+        <SegmentedControl
+          aria-label="筛选应用"
+          value={filter()}
+          onValueChange={(v) => {
+            if (v) setFilter(v as AppFilter);
+          }}
+        >
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="all">全部</SegmentedControlItem>
+          <SegmentedControlItem value="updatable">可更新</SegmentedControlItem>
+          <SegmentedControlItem value="tracked">追踪中</SegmentedControlItem>
+          <SegmentedControlItem value="needs_source">待配置源</SegmentedControlItem>
+          <SegmentedControlItem value="unsupported">不支持</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+
       <Show when={p.error() || err()}>
-        <div class="banner danger" style={{ 'margin-bottom': '16px' }}>
-          <Icon name="alert" size={15} /> {p.error() || err()}
+        <div style={{ 'margin-bottom': '1rem' }}>
+          <Banner tone="danger">{p.error() || err()}</Banner>
         </div>
       </Show>
 
-      <div class="table-wrap">
-        <table>
+      <div class="wt-table-region" tabindex="0" role="region" aria-label="已安装应用列表">
+        <table class="wt-table">
+          <caption>已安装应用与追踪状态</caption>
           <thead>
             <tr>
-              <th>应用</th>
-              <th>版本</th>
-              <th>Owner</th>
-              <th>镜像</th>
-              <th>追踪</th>
-              <th>支持性</th>
-              <th>候选</th>
-              <th>最近检查</th>
-              <th />
+              <th scope="col">应用</th>
+              <th scope="col">版本</th>
+              <th scope="col">Owner</th>
+              <th scope="col">镜像数</th>
+              <th scope="col">追踪</th>
+              <th scope="col">支持性</th>
+              <th scope="col">候选版本</th>
+              <th scope="col">最近检查</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
             <For each={rows()}>
-              {(a) => (
-                <tr style={{ cursor: 'pointer' }} onClick={() => navigate(`/apps/${a.pkgId}`)}>
-                  <td>
-                    <div class="row">
-                      <div
-                        style={{
-                          width: '30px',
-                          height: '30px',
-                          'border-radius': '8px',
-                          display: 'grid',
-                          'place-items': 'center',
-                          background: 'linear-gradient(135deg, rgba(91,140,255,.35), rgba(56,214,196,.25))',
-                          'font-weight': 700,
-                          flex: 'none',
-                        }}
-                      >
-                        {(a.title || a.pkgId).slice(0, 1).toUpperCase()}
+              {(a) => {
+                const name = () => a.title || pkgShort(a.pkgId);
+                const appUrl = () => buildAppUrl(a);
+                return (
+                  <tr>
+                    <th scope="row">
+                      <div class="wt-row">
+                        <AppAvatar title={name()} icon={a.icon} pkgId={a.pkgId} />
+                        <div style={{ 'min-inline-size': 0 }}>
+                          <Button
+                            data-variant="ghost"
+                            data-size="sm"
+                            style={{ padding: '0 0.25rem', 'justify-content': 'flex-start', 'font-weight': 650 }}
+                            onClick={() => navigate(`/apps/${a.pkgId}`)}
+                          >
+                            {name()}
+                          </Button>
+                          <div class="wt-cell-sub">{pkgShort(a.pkgId)}</div>
+                        </div>
                       </div>
-                      <div>
-                        <div class="cell-title">{a.title || pkgShort(a.pkgId)}</div>
-                        <div class="cell-sub">{pkgShort(a.pkgId)}</div>
+                    </th>
+                    <td data-label="版本" class="mono">
+                      {a.version || '—'}
+                    </td>
+                    <td data-label="Owner" style={{ color: 'var(--wt-text-dim)' }}>
+                      {a.ownerUid || '—'}
+                    </td>
+                    <td data-label="镜像数" class="mono">
+                      {a.imageCount}
+                    </td>
+                    <td data-label="追踪">
+                      <Show when={a.supported} fallback={<span style={{ color: 'var(--wt-text-mute)' }}>—</span>}>
+                        <Switch
+                          aria-label={`追踪 ${name()}`}
+                          checked={a.tracked}
+                          disabled={busyId() === a.pkgId}
+                          onCheckedChange={(next, details) => {
+                            if (details.reason === 'imperative') return;
+                            void toggleTrack(a, next);
+                          }}
+                        >
+                          <SwitchThumb />
+                        </Switch>
+                      </Show>
+                      <Show when={a.needsSource > 0}>
+                        <div class="wt-cell-sub" style={{ color: 'var(--wt-warn)', 'margin-top': '0.2rem' }}>
+                          {a.needsSource} 个待配置源
+                        </div>
+                      </Show>
+                    </td>
+                    <td data-label="支持性">
+                      <Show
+                        when={a.supported}
+                        fallback={
+                          <StatusPill tone="warn">
+                            {reasonLabels[a.unsupportedReason ?? ''] ?? a.unsupportedReason ?? '不支持'}
+                          </StatusPill>
+                        }
+                      >
+                        <StatusPill tone="ok">支持</StatusPill>
+                      </Show>
+                    </td>
+                    <td data-label="候选版本">
+                      <Show when={a.candidateId} fallback={<span style={{ color: 'var(--wt-text-mute)' }}>—</span>}>
+                        <Button
+                          data-size="sm"
+                          data-variant="ghost"
+                          onClick={() => navigate(`/updates/${a.candidateId}`)}
+                        >
+                          <StatusPill tone="info">{a.candidateVersion}</StatusPill>
+                        </Button>
+                      </Show>
+                    </td>
+                    <td data-label="最近检查" class="mono" style={{ color: 'var(--wt-text-mute)' }}>
+                      {a.lastCheckAt ? fmtTime(a.lastCheckAt) : '从未'}
+                    </td>
+                    <td data-label="操作">
+                      <div class="wt-row" style={{ 'justify-content': 'flex-end' }}>
+                        <Button
+                          data-size="sm"
+                          disabled={!a.supported || !a.tracked || busyId() === a.pkgId}
+                          aria-label={`检查 ${name()}`}
+                          onClick={() => checkOne(a)}
+                        >
+                          <Icon name="check" size={14} />
+                          检查
+                        </Button>
+                        <Menu
+                          onAction={(action) => {
+                            if (action === 'detail') navigate(`/apps/${a.pkgId}`);
+                            else if (action === 'open' && appUrl()) void launchLightApp(appUrl()!, a.pkgId);
+                            else if (action === 'store') void openAppStoreDetail(a.pkgId);
+                            else if (action === 'candidate' && a.candidateId) navigate(`/updates/${a.candidateId}`);
+                          }}
+                        >
+                          <MenuTrigger data-size="sm" data-icon-only aria-label={`更多操作 ${name()}`}>
+                            <Icon name="more" size={15} />
+                          </MenuTrigger>
+                          <MenuContent align="end">
+                            <MenuItem value="detail">配置镜像与详情</MenuItem>
+                            <Show when={a.candidateId}>
+                              <MenuItem value="candidate">查看更新候选 ({a.candidateVersion})</MenuItem>
+                            </Show>
+                            <Show when={appUrl()}>
+                              <MenuSeparator />
+                              <MenuItem value="open">打开轻应用</MenuItem>
+                            </Show>
+                            <MenuItem value="store">在懒猫商店查看</MenuItem>
+                          </MenuContent>
+                        </Menu>
                       </div>
-                    </div>
-                  </td>
-                  <td class="mono">{a.version || '—'}</td>
-                  <td class="muted">{a.ownerUid || '—'}</td>
-                  <td class="mono">{a.imageCount}</td>
-                  <td onClick={(e) => e.stopPropagation()}>
-                    <Show when={a.supported} fallback={<span class="muted">—</span>}>
-                      <Switch
-                        checked={a.tracked}
-                        disabled={busy() === a.pkgId}
-                        onChange={(v) => toggleTrack(a, v)}
-                      />
-                    </Show>
-                    <Show when={a.needsSource > 0}>
-                      <div class="cell-sub" style={{ color: 'var(--warn)' }}>{a.needsSource} 个待配置源</div>
-                    </Show>
-                  </td>
-                  <td>
-                    <Show
-                      when={a.supported}
-                      fallback={
-                        <Pill tone="warn">{reasonLabels[a.unsupportedReason ?? ''] ?? a.unsupportedReason ?? '不支持'}</Pill>
-                      }
-                    >
-                      <Pill tone="ok">支持</Pill>
-                    </Show>
-                  </td>
-                  <td>
-                    <Show when={a.candidateId} fallback={<span class="muted">—</span>}>
-                      <Pill tone="info">{a.candidateVersion}</Pill>
-                    </Show>
-                  </td>
-                  <td class="muted">{a.lastCheckAt ? fmtTime(a.lastCheckAt) : '从未'}</td>
-                  <td>
-                    <div class="row" style={{ 'justify-content': 'flex-end' }}>
-                      <button
-                        class="btn btn-sm"
-                        disabled={!a.supported || !a.tracked || busy() === a.pkgId}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          check(a.pkgId);
-                        }}
-                      >
-                        <Show when={busy() === a.pkgId} fallback={<Icon name="check" size={14} />}>
-                          <span class="spin" />
-                        </Show>
-                        检查
-                      </button>
-                      <button
-                        class="btn btn-ghost btn-sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(`/apps/${a.pkgId}`);
-                        }}
-                      >
-                        详情 <Icon name="arrow" size={14} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              )}
+                    </td>
+                  </tr>
+                );
+              }}
             </For>
           </tbody>
         </table>
         <Show when={rows().length === 0}>
-          <div class="empty">没有匹配的应用。</div>
+          <EmptyState text="没有匹配筛选条件的应用。" />
         </Show>
       </div>
 
-      <div class="row wrap" style={{ 'margin-top': '14px', gap: '8px' }}>
-        <Pill tone="ok">支持</Pill>
-        <span class="muted" style={{ 'margin-right': '14px' }}>可追踪并可重打包</span>
-        <Pill tone="warn">不支持</Pill>
-        <span class="muted">
+      <div class="wt-row wt-wrap" style={{ 'margin-top': '0.875rem', gap: '0.5rem' }}>
+        <StatusPill tone="ok">支持</StatusPill>
+        <span style={{ color: 'var(--wt-text-mute)', 'font-size': '0.8125rem', 'margin-inline-end': '0.75rem' }}>
+          可追踪并重打包
+        </span>
+        <StatusPill tone="warn">不支持</StatusPill>
+        <span style={{ color: 'var(--wt-text-mute)', 'font-size': '0.8125rem' }}>
           原因：{Object.values(reasonLabels).join('、')}
         </span>
       </div>

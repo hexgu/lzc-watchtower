@@ -1,8 +1,28 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
+import { Button } from '@ui-sdk/solid/button';
+import { Progress, ProgressIndicator, ProgressLabel, ProgressTrack, ProgressValue } from '@ui-sdk/solid/progress';
+import {
+  Timeline,
+  TimelineConnector,
+  TimelineItem,
+  TimelineMarker,
+  TimelineTime,
+  TimelineTitle,
+} from '@ui-sdk/solid/timeline';
 import { api, type TaskInfo } from '../api';
-import { Icon, Pill, createPoller } from '../components/ui';
-import { fmtBytes, fmtTime, pkgShort, shortSha, stateLabels, stateTone } from '../format';
+import { Icon } from '../components/Icons';
+import {
+  Banner,
+  ConfirmActionButton,
+  EmptyState,
+  StatusPill,
+  createPoller,
+} from '../components/UiPrimitives';
+import { fmtBytes, fmtIso, fmtTime, pkgShort, riskLabels, shortSha, stateLabels, stateTone } from '../format';
+import { shareImageBytes, shareTextOrUrl, triggerHaptic } from '../lib/lzc-client';
+import { renderUpdateSharePng } from '../lib/share-card';
 import { navigate } from '../router';
+import { toaster } from '../store/watchtower';
 
 export default function UpdateDetail(props: { id: string }) {
   const p = createPoller(async () => {
@@ -26,16 +46,44 @@ export default function UpdateDetail(props: { id: string }) {
   const state = createMemo(() => update()?.state ?? '');
   const installing = createMemo(() => ['BUILDING', 'INSTALLING', 'VERIFYING'].includes(state()));
 
-  const act = async (name: string, fn: () => Promise<any>) => {
+  const act = async (name: string, fn: (id: string) => Promise<unknown>, successMsg: string) => {
     setErr('');
     setBusy(name);
     try {
-      await fn();
+      await fn(props.id);
       await p.reload();
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+      triggerHaptic('click');
+      toaster.success(successMsg);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy('');
+    }
+  };
+
+  const shareSummary = async () => {
+    const u = update();
+    if (!u) return;
+    const lines = [
+      `懒猫 Watchtower 更新摘要：${u.title || pkgShort(u.pkgId)}`,
+      `包 ID：${u.pkgId}`,
+      `版本：${u.fromVersion} → ${u.toVersion}`,
+      `状态：${stateLabels[u.state] ?? u.state}（${riskLabels[risk()] ?? risk()}）`,
+      ...(changes()?.images ?? []).map((c) => `- ${c.service}: ${c.fromRef} → ${c.toRef}`),
+    ];
+    const mode = await shareTextOrUrl(lines.join('\n'));
+    toaster.success(mode === 'clipboard' ? '更新摘要已复制到剪贴板' : '已呼出系统分享');
+  };
+
+  const shareImage = async () => {
+    const u = update();
+    if (!u) return;
+    try {
+      const bytes = await renderUpdateSharePng(u, changes(), risk());
+      const mode = await shareImageBytes(bytes, `watchtower-${pkgShort(u.pkgId)}-${u.toVersion}.png`);
+      toaster.success(mode === 'download' ? '更新卡片 PNG 已下载' : '已分享更新卡片图片');
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -50,199 +98,264 @@ export default function UpdateDetail(props: { id: string }) {
     if (!u) return [];
     const out: { label: string; at: number }[] = [{ label: '创建候选', at: u.createdAt }];
     if (u.approvedAt) out.push({ label: '已批准', at: u.approvedAt });
-    if (['BUILT', 'INSTALLING', 'VERIFYING', 'DONE', 'DEGRADED'].includes(u.state)) out.push({ label: 'LPK 构建完成', at: u.updatedAt });
+    if (['BUILT', 'INSTALLING', 'VERIFYING', 'DONE', 'DEGRADED'].includes(u.state)) {
+      out.push({ label: 'LPK 构建完成', at: u.updatedAt });
+    }
     if (u.appliedAt) out.push({ label: '提交平台安装', at: u.appliedAt });
     if (u.verifiedAt) out.push({ label: '安装校验通过', at: u.verifiedAt });
-    if (u.state === 'FAILED' || u.state === 'DEGRADED') out.push({ label: '失败：' + (u.error || '未知错误'), at: u.updatedAt });
+    if (u.state === 'FAILED' || u.state === 'DEGRADED') {
+      out.push({ label: `失败：${u.error || '未知错误'}`, at: u.updatedAt });
+    }
     return out;
   });
 
   return (
     <div>
-      <div class="row" style={{ 'margin-bottom': '10px' }}>
-        <button class="btn btn-ghost btn-sm" onClick={() => navigate('/history')}>
-          <Icon name="back" size={14} /> 历史
-        </button>
+      <div class="wt-row wt-between wt-wrap" style={{ 'margin-bottom': '0.625rem' }}>
+        <Button data-variant="ghost" data-size="sm" onClick={() => navigate('/history')}>
+          <Icon name="back" size={14} />
+          返回历史记录
+        </Button>
+        <div class="wt-row">
+          <Button data-size="sm" data-variant="ghost" onClick={shareSummary}>
+            <Icon name="share" size={14} />
+            分享文本
+          </Button>
+          <Button data-size="sm" data-variant="ghost" onClick={shareImage}>
+            <Icon name="download" size={14} />
+            导出卡片图
+          </Button>
+        </div>
       </div>
 
-      <div class="topbar">
+      <div class="wt-topbar">
         <div>
-          <div class="row" style={{ 'margin-bottom': '4px' }}>
-            <h1 class="page-title">{update()?.title || pkgShort(update()?.pkgId ?? '')}</h1>
-            <Pill tone={stateTone(state())}>{stateLabels[state()] ?? state()}</Pill>
+          <div class="wt-row wt-wrap" style={{ gap: '0.5rem' }}>
+            <h1 class="wt-topbar-title">{update()?.title || pkgShort(update()?.pkgId ?? '')}</h1>
+            <StatusPill tone={stateTone(state())}>{stateLabels[state()] ?? state()}</StatusPill>
             <Show when={risk() === 'high'}>
-              <Pill tone="danger">跨 major</Pill>
+              <StatusPill tone="danger">跨 major</StatusPill>
             </Show>
           </div>
-          <div class="page-sub mono">
+          <div class="wt-topbar-sub mono">
             {update()?.id} · {pkgShort(update()?.pkgId ?? '')}
           </div>
         </div>
-        <div class="top-actions">
+
+        <div class="wt-actions">
           <Show when={state() === 'AVAILABLE'}>
-            <button class="btn" disabled={busy() !== ''} onClick={() => act('approve', () => api.approve(props.id))}>
-              <Show when={busy() === 'approve'} fallback={<Icon name="check" />}>
-                <span class="spin" />
-              </Show>
-              批准
-            </button>
-            <button class="btn btn-ghost" disabled={busy() !== ''} onClick={() => act('dismiss', () => api.cancel(props.id))}>
-              忽略
-            </button>
-          </Show>
-          <Show when={['AVAILABLE', 'APPROVED', 'BUILT', 'FAILED'].includes(state()) && !installing()}>
-            <button class="btn" disabled={busy() !== ''} title="只构建 LPK，不安装" onClick={() => act('build', () => api.build(props.id))}>
-              <Show when={busy() === 'build'} fallback={<Icon name="box" />}>
-                <span class="spin" />
-              </Show>
-              预构建
-            </button>
-          </Show>
-          <Show when={state() === 'APPROVED' || state() === 'AVAILABLE' || state() === 'BUILT'}>
-            <button
-              class="btn btn-primary"
-              disabled={busy() !== '' || dryRun()}
-              title={dryRun() ? '先关闭 dry-run' : '构建并安装'}
-              onClick={() => act('apply', () => api.apply(props.id))}
+            <Button
+              disabled={busy() !== ''}
+              onClick={() => act('approve', api.approve, '已批准该更新候选')}
             >
-              <Show when={busy() === 'apply'} fallback={<Icon name="play" />}>
-                <span class="spin" />
-              </Show>
-              构建并安装
-            </button>
+              <Icon name="check" size={15} />
+              批准
+            </Button>
+            <Button
+              data-variant="ghost"
+              disabled={busy() !== ''}
+              onClick={() => act('dismiss', api.cancel, '已忽略该候选')}
+            >
+              忽略
+            </Button>
           </Show>
+
+          <Show when={['AVAILABLE', 'APPROVED', 'BUILT', 'FAILED'].includes(state()) && !installing()}>
+            <Button
+              disabled={busy() !== ''}
+              onClick={() => act('build', api.build, 'LPK 预构建完成')}
+            >
+              <Icon name="box" size={15} />
+              预构建
+            </Button>
+          </Show>
+
+          <Show when={state() === 'APPROVED' || state() === 'AVAILABLE' || state() === 'BUILT'}>
+            <ConfirmActionButton
+              triggerLabel="构建并安装"
+              confirmTitle={`覆盖安装 ${update()?.title || pkgShort(update()?.pkgId ?? '')}？`}
+              confirmDescription={`将重打包 LPK 并通过平台 InstallLPK 从 ${update()?.fromVersion ?? '—'} 升级至 ${update()?.toVersion ?? '—'}。${risk() === 'high' ? ' 注意：本次包含跨 major 版本跳变。' : ''}`}
+              confirmLabel="确认安装"
+              agentConfirm={`重打包并覆盖安装 ${update()?.pkgId ?? ''} 到 ${update()?.toVersion ?? ''}`}
+              variant="primary"
+              icon="play"
+              disabled={busy() !== '' || dryRun()}
+              onConfirm={() => act('apply', api.apply, '已提交平台安装任务')}
+            />
+          </Show>
+
           <Show when={installing()}>
-            <button class="btn btn-danger" disabled={busy() !== ''} onClick={() => act('cancel', () => api.cancel(props.id))}>
-              <Icon name="x" /> 取消
-            </button>
+            <ConfirmActionButton
+              triggerLabel="取消任务"
+              confirmTitle="取消正在进行的安装任务？"
+              confirmDescription="将请求平台中止当前任务，已启动的容器状态请于完成后核查。"
+              confirmLabel="确认取消"
+              agentConfirm={`取消正在执行的更新任务 ${props.id}`}
+              variant="danger"
+              icon="x"
+              disabled={busy() !== ''}
+              onConfirm={() => act('cancel', api.cancel, '已发送取消请求')}
+            />
           </Show>
+
           <Show when={state() === 'FAILED' || state() === 'DEGRADED'}>
-            <button class="btn" disabled={busy() !== ''} onClick={() => act('retry', () => api.retry(props.id))}>
-              <Icon name="refresh" /> 重试
-            </button>
+            <Button
+              disabled={busy() !== ''}
+              onClick={() => act('retry', api.retry, '已重新发起构建与安装')}
+            >
+              <Icon name="refresh" size={15} />
+              重试
+            </Button>
           </Show>
+
           <Show when={['DONE', 'DEGRADED', 'FAILED'].includes(state())}>
-            <button class="btn btn-danger" disabled={busy() !== ''} onClick={() => act('rollback', () => api.rollback(props.id))}>
-              <Icon name="history" /> 回滚
-            </button>
+            <ConfirmActionButton
+              triggerLabel="回滚"
+              confirmTitle="回滚到上一版本 LPK？"
+              confirmDescription="将使用已备份的旧版 LPK 通过平台 InstallLPK 覆盖安装还原。"
+              confirmLabel="确认回滚"
+              agentConfirm={`将 ${update()?.pkgId ?? ''} 回滚到上一个已安装版本`}
+              variant="danger"
+              icon="history"
+              disabled={busy() !== ''}
+              onConfirm={() => act('rollback', api.rollback, '已提交回滚安装')}
+            />
           </Show>
+
           <Show when={update()?.lpkSha256}>
-            <a class="btn" href={`/api/updates/${props.id}/lpk`}>
-              <Icon name="download" /> 下载 LPK
-            </a>
+            <Button
+              render={(buttonProps) => (
+                <a {...buttonProps} href={`/api/updates/${encodeURIComponent(props.id)}/lpk`}>
+                  <Icon name="download" size={15} />
+                  下载 LPK
+                </a>
+              )}
+            />
           </Show>
         </div>
       </div>
 
-      <Show when={err()}>
-        <div class="banner danger" style={{ 'margin-bottom': '16px' }}>
-          <Icon name="alert" size={15} /> {err()}
-        </div>
-      </Show>
-      <Show when={dryRun() && (state() === 'AVAILABLE' || state() === 'APPROVED')}>
-        <div class="banner info" style={{ 'margin-bottom': '16px' }}>
-          <Icon name="shield" size={15} />
-          <div>当前处于 dry-run：可以批准与预览，但不会真正安装。关闭 dry-run 后才能「构建并安装」。</div>
-        </div>
-      </Show>
-      <Show when={update()?.error}>
-        <div class="banner danger" style={{ 'margin-bottom': '16px' }}>
-          <Icon name="alert" size={15} /> {update()?.error}
-        </div>
-      </Show>
+      <div class="wt-stack" style={{ gap: '0.875rem', 'margin-bottom': '1rem' }}>
+        <Show when={err()}>
+          <Banner tone="danger">{err()}</Banner>
+        </Show>
+        <Show when={dryRun() && (state() === 'AVAILABLE' || state() === 'APPROVED')}>
+          <Banner tone="info">
+            当前处于 dry-run 模式：可以批准、预构建并下载 LPK 检查内容，但不会真正调用平台安装。请在「设置」关闭 dry-run 后再执行「构建并安装」。
+          </Banner>
+        </Show>
+        <Show when={update()?.error}>
+          <Banner tone="danger">{update()?.error}</Banner>
+        </Show>
+      </div>
 
       <Show when={installing()}>
-        <div class="card" style={{ 'margin-bottom': '18px' }}>
-          <div class="section-head">
+        <section class="wt-card" style={{ 'margin-bottom': '1rem' }} aria-label="平台安装任务进度">
+          <div class="wt-card-head">
             <div>
-              <h2 class="section-title">平台任务</h2>
-              <div class="section-desc">
-                {task()?.status || state()} · {task()?.detail || '等待平台状态'}
+              <h2 class="wt-card-title">平台安装任务</h2>
+              <div class="wt-card-desc">
+                {task()?.status || state()} · {task()?.detail || '等待平台返回下载与安装状态'}
               </div>
             </div>
-            <Pill tone="warn">{task()?.status || '排队中'}</Pill>
+            <StatusPill tone="warn">{task()?.status || '排队中'}</StatusPill>
           </div>
-          <div class="progress">
-            <span style={{ width: `${pct()}%` }} />
-          </div>
-          <div class="row between" style={{ 'margin-top': '8px' }}>
-            <span class="muted mono">{fmtBytes(task()?.downloadedSize)} / {fmtBytes(task()?.totalSize)}</span>
-            <span class="muted mono">{pct()}%</span>
-          </div>
-        </div>
+          <Progress value={pct()}>
+            <ProgressLabel>镜像下载与部署进度</ProgressLabel>
+            <ProgressValue>
+              {() => `${fmtBytes(task()?.downloadedSize)} / ${fmtBytes(task()?.totalSize)} (${pct()}%)`}
+            </ProgressValue>
+            <ProgressTrack>
+              <ProgressIndicator />
+            </ProgressTrack>
+          </Progress>
+        </section>
       </Show>
 
-      <div class="grid" style={{ 'grid-template-columns': 'minmax(0, 1.6fr) minmax(0, 1fr)' }}>
-        <div class="card">
-          <div class="section-head">
+      <div class="wt-grid wt-split">
+        <section class="wt-card" aria-labelledby="diff-images-heading">
+          <div class="wt-card-head">
             <div>
-              <h2 class="section-title">镜像变更</h2>
-              <div class="section-desc">{changes()?.images?.length ?? 0} 个引用将被写入新的 LPK</div>
+              <h2 id="diff-images-heading" class="wt-card-title">
+                镜像变更清单
+              </h2>
+              <div class="wt-card-desc">{changes()?.images?.length ?? 0} 个镜像引用将写入重打包 LPK</div>
             </div>
-            <Pill tone={risk() === 'high' ? 'danger' : risk() === 'medium' ? 'warn' : 'ok'}>
-              风险：{risk() === 'high' ? '高' : risk() === 'medium' ? '中' : '低'}
-            </Pill>
+            <StatusPill tone={risk() === 'high' ? 'danger' : risk() === 'medium' ? 'warn' : 'ok'}>
+              {riskLabels[risk()] ?? risk()}
+            </StatusPill>
           </div>
-          <Show when={changes()?.images?.length} fallback={<div class="empty">没有镜像变更。</div>}>
-            <div class="stack">
+
+          <Show when={(changes()?.images?.length ?? 0) > 0} fallback={<EmptyState text="没有镜像变更。" />}>
+            <div class="wt-stack" style={{ gap: '1rem' }}>
               <For each={changes()?.images ?? []}>
                 {(c) => (
-                  <div>
-                    <div class="row between" style={{ 'margin-bottom': '6px' }}>
-                      <div class="cell-title">{c.service}</div>
-                      <div class="row">
-                        <span class="cell-sub">{c.location}</span>
+                  <div
+                    style={{
+                      padding: '0.875rem',
+                      'border-radius': 'var(--wt-radius-md)',
+                      border: '1px solid var(--wt-border)',
+                      background: 'var(--wt-bg-subtle)',
+                    }}
+                  >
+                    <div class="wt-row wt-between wt-wrap" style={{ 'margin-bottom': '0.5rem' }}>
+                      <div class="wt-cell-title">{c.service}</div>
+                      <div class="wt-row">
+                        <span class="wt-cell-sub">{c.location}</span>
                         <Show when={c.majorJump}>
-                          <Pill tone="danger">major 跳变</Pill>
+                          <StatusPill tone="danger">major 跳变</StatusPill>
                         </Show>
                       </div>
                     </div>
-                    <div class="diff">
-                      <div class="old">{c.fromRef}</div>
+                    <div class="wt-diff">
+                      <div class="wt-diff-old">{c.fromRef}</div>
                       <Icon name="arrow" size={15} />
-                      <div class="new">{c.toRef}</div>
+                      <div class="wt-diff-new">{c.toRef}</div>
                     </div>
-                    <div class="row between" style={{ 'margin-top': '5px' }}>
-                      <span class="cell-sub">digest {shortSha(c.fromDigest)}</span>
-                      <span class="cell-sub">digest {shortSha(c.toDigest)}</span>
+                    <div class="wt-row wt-between wt-wrap" style={{ 'margin-top': '0.5rem' }}>
+                      <span class="wt-cell-sub">原 digest {shortSha(c.fromDigest)}</span>
+                      <span class="wt-cell-sub">新 digest {shortSha(c.toDigest)}</span>
                     </div>
                   </div>
                 )}
               </For>
             </div>
           </Show>
-          <div class="hr" />
-          <dl class="kv">
-            <dt>版本</dt>
-            <dd class="mono">{changes()?.fromVersion} → {changes()?.toVersion}</dd>
+
+          <hr class="wt-hr" />
+          <dl class="wt-kv">
+            <dt>版本变更</dt>
+            <dd class="mono">
+              {changes()?.fromVersion ?? '—'} → {changes()?.toVersion ?? '—'}
+            </dd>
             <dt>版本说明</dt>
             <dd>{changes()?.versionNote || '—'}</dd>
             <dt>LPK SHA256</dt>
             <dd class="mono">{update()?.lpkSha256 || '尚未构建'}</dd>
-            <dt>平台任务</dt>
+            <dt>平台任务 ID</dt>
             <dd class="mono">{update()?.platformTaskId || '—'}</dd>
           </dl>
-        </div>
+        </section>
 
-        <div class="card">
-          <h2 class="section-title">任务时间线</h2>
-          <div class="hr" />
-          <ul class="timeline">
+        <section class="wt-card" aria-labelledby="diff-timeline-heading">
+          <div class="wt-card-head">
+            <h2 id="diff-timeline-heading" class="wt-card-title">
+              任务时间线
+            </h2>
+          </div>
+          <Timeline aria-label="任务状态时间线">
             <For each={timeline()}>
               {(t) => (
-                <li>
-                  <div>{t.label}</div>
-                  <div class="t">{fmtTime(t.at)}</div>
-                </li>
+                <TimelineItem>
+                  <TimelineMarker />
+                  <TimelineConnector />
+                  <TimelineTitle>{t.label}</TimelineTitle>
+                  <TimelineTime datetime={fmtIso(t.at)}>{fmtTime(t.at)}</TimelineTime>
+                </TimelineItem>
               )}
             </For>
-          </ul>
-          <Show when={update()?.error}>
-            <div class="banner danger">
-              <Icon name="alert" size={15} /> {update()?.error}
-            </div>
-          </Show>
-        </div>
+          </Timeline>
+        </section>
       </div>
     </div>
   );
