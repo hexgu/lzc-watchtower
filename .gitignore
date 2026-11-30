@@ -16,11 +16,6 @@ backend/internal/web/dist/*
 .env
 .env*.local
 
-# Local agent tooling
-.agents/
-.claude/
-skills-lock.json
-
 # IDE / OS
 /.idea
 .DS_Store
