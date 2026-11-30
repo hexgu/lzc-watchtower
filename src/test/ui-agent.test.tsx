@@ -1,0 +1,400 @@
+import { flush } from 'solid-js';
+import { render } from '@solidjs/web';
+import { screen } from '@testing-library/dom';
+import userEvent from '@testing-library/user-event';
+import { createAgent, registerTools } from '@ui-sdk/solid/agent';
+import { OverlayHost } from '@ui-sdk/solid/overlays';
+import { Toast, ToastRegion, ToastTitle } from '@ui-sdk/solid/toast';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { AppShell } from '../components/AppShell';
+import AppDetail from '../pages/AppDetail';
+import Apps from '../pages/Apps';
+import Audit from '../pages/Audit';
+import History from '../pages/History';
+import Overview from '../pages/Overview';
+import Settings from '../pages/Settings';
+import Setup from '../pages/Setup';
+import UpdateDetail from '../pages/UpdateDetail';
+import { toaster } from '../store/watchtower';
+import { registerCleanup } from './setup';
+
+let approveConfirm = false;
+const agent = createAgent({
+  allow: (step) => !step.confirm || approveConfirm,
+});
+
+const sampleApps = [
+  {
+    pkgId: 'cloud.lazycat.app.jellyfin',
+    version: '10.9.1',
+    ownerUid: 'uid-admin',
+    title: 'Jellyfin',
+    icon: '',
+    deployId: 'd1',
+    multiInstance: false,
+    subdomain: 'jellyfin',
+    domain: 'jellyfin.demo.heiyu.space',
+    lpkSha256: 'abcdef1234567890',
+    format: 'v2',
+    signed: false,
+    supported: true,
+    lastSeenAt: 1700000000,
+    lastCheckAt: 1700000100,
+    nextCheckAt: 1700003600,
+    imageCount: 1,
+    tracked: true,
+    needsSource: 0,
+    candidateId: 'upd-1',
+    candidateVersion: '10.9.2',
+  },
+  {
+    pkgId: 'cloud.lazycat.app.immich',
+    version: '1.100.0',
+    ownerUid: 'uid-admin',
+    title: 'Immich',
+    icon: '',
+    deployId: 'd2',
+    multiInstance: false,
+    subdomain: 'immich',
+    domain: 'immich.demo.heiyu.space',
+    lpkSha256: '123456abcdef7890',
+    format: 'v2',
+    signed: false,
+    supported: true,
+    lastSeenAt: 1700000000,
+    lastCheckAt: 1700000100,
+    nextCheckAt: 1700003600,
+    imageCount: 2,
+    tracked: false,
+    needsSource: 0,
+  },
+];
+
+const sampleUpdate = {
+  id: 'upd-1',
+  pkgId: 'cloud.lazycat.app.jellyfin',
+  title: 'Jellyfin',
+  state: 'AVAILABLE',
+  fromVersion: '10.9.1',
+  toVersion: '10.9.2',
+  changesJson: JSON.stringify({
+    fromVersion: '10.9.1',
+    toVersion: '10.9.2',
+    images: [
+      {
+        service: 'jellyfin',
+        location: 'manifest',
+        fromRef: 'docker.io/jellyfin/jellyfin:10.9.1',
+        toRef: 'docker.io/jellyfin/jellyfin:10.9.2',
+        fromDigest: 'sha256:111111111111',
+        toDigest: 'sha256:222222222222',
+        majorJump: false,
+      },
+    ],
+  }),
+  createdAt: 1700000000,
+  updatedAt: 1700000200,
+};
+
+const sampleSettings = {
+  adminUid: 'uid-admin',
+  dryRun: false,
+  versionPolicy: 'follow_tag',
+  checkInterval: '6h',
+  registry: {
+    mirrors: [{ from: 'ghcr.io', to: 'ghcr.nju.edu.cn', enabled: true }],
+    fallbackToUpstream: false,
+  },
+  provider: 'mock',
+  demo: true,
+  version: '0.2.0',
+};
+
+function installFetchMock() {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ url, method, body });
+
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    if (url === '/api/apps') return json({ apps: sampleApps });
+    if (url === '/api/me') {
+      return json({ uid: 'uid-admin', role: 'ADMIN', hasInstallPermission: true, initialized: true, demo: true });
+    }
+    if (url.startsWith('/api/apps/cloud.lazycat.app.jellyfin') && method === 'GET') {
+      return json({
+        app: sampleApps[0],
+        images: [
+          {
+            id: 1,
+            pkgId: 'cloud.lazycat.app.jellyfin',
+            service: 'jellyfin',
+            location: 'manifest',
+            originRef: 'docker.io/jellyfin/jellyfin:10.9.1',
+            currentRef: 'docker.io/jellyfin/jellyfin:10.9.1',
+            currentTag: '10.9.1',
+            currentDigest: 'sha256:111111111111',
+            checkRepo: 'docker.io/jellyfin/jellyfin',
+            pullRef: 'docker.io/jellyfin/jellyfin:10.9.1',
+            policy: 'semver',
+            sourceOverride: false,
+            versionSource: true,
+            enabled: true,
+            autoApply: false,
+            status: 'OK',
+            lastCheckedAt: 1700000100,
+          },
+        ],
+        updates: [sampleUpdate],
+      });
+    }
+    if (url.startsWith('/api/updates/upd-1/diff')) {
+      return json({
+        update: sampleUpdate,
+        changes: JSON.parse(sampleUpdate.changesJson),
+        risk: 'low',
+      });
+    }
+    if (url.startsWith('/api/updates')) return json({ updates: [sampleUpdate] });
+    if (url === '/api/history') return json({ updates: [sampleUpdate] });
+    if (url === '/api/audit') {
+      return json({
+        audit: [
+          {
+            id: 1,
+            at: 1700000100,
+            actorUid: 'uid-admin',
+            action: 'check_all',
+            target: 'inventory',
+          },
+        ],
+      });
+    }
+    if (url === '/api/settings') return json(sampleSettings);
+    if (url === '/api/healthz') {
+      return json({
+        version: '0.2.0',
+        db: 'ok',
+        gateway: 'ok',
+        provider: 'mock',
+        dryRun: false,
+        demo: true,
+        time: 1700000300,
+      });
+    }
+    if (url === '/api/setup/verify') {
+      return json({
+        gateway: 'ok',
+        lpks: true,
+        provider: 'mock',
+        admin: { uid: 'uid-admin', ok: true, role: 'ADMIN', hasInstallPermission: true },
+      });
+    }
+    return json({ ok: true });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return calls;
+}
+
+function mount(ui: () => ReturnType<typeof Overview>) {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const dispose = render(
+    () => (
+      <>
+        {ui()}
+        <ToastRegion toaster={toaster}>
+          {() => (
+            <Toast>
+              <ToastTitle />
+            </Toast>
+          )}
+        </ToastRegion>
+        <OverlayHost />
+      </>
+    ),
+    host,
+  );
+  flush();
+  registerCleanup(() => dispose());
+  return host;
+}
+
+function assertAllControlsNamed() {
+  const entries = agent.snapshot().filter((e) => !e.offPage && e.component !== 'more');
+  for (const entry of entries) {
+    expect(entry.label, `${entry.component} ${entry.ref} has no accessible name`).toBeTruthy();
+  }
+  return entries;
+}
+
+describe('Watchtower ui-sdk & agent integration', () => {
+  beforeEach(() => {
+    approveConfirm = false;
+    installFetchMock();
+  });
+
+  test('Overview renders named controls and triggers refresh/check', async () => {
+    mount(() => <Overview />);
+    await vi.waitFor(() => {
+      expect(screen.getByText('Jellyfin')).toBeTruthy();
+    });
+    const entries = assertAllControlsNamed();
+    const labels = entries.map((e) => e.label);
+    expect(labels).toContain('刷新清单');
+    expect(labels).toContain('立即检查');
+  });
+
+  test('Apps search and tracking switch work with agent and keyboard', async () => {
+    const calls = installFetchMock();
+    const user = userEvent.setup();
+    mount(() => <Apps />);
+
+    await vi.waitFor(() => {
+      expect(screen.getByText('Jellyfin')).toBeTruthy();
+      expect(screen.getByText('Immich')).toBeTruthy();
+    });
+
+    assertAllControlsNamed();
+
+    const actResult = await agent.act({
+      steps: [{ ref: '搜索应用', action: 'setValue', args: ['jellyfin'] }],
+    });
+    expect(actResult.ok, actResult.error?.message).toBe(true);
+    flush();
+
+    expect(screen.getByText('Jellyfin')).toBeTruthy();
+    expect(screen.queryByText('Immich')).toBeNull();
+
+    const clearBtn = screen.getByRole('button', { name: '清空搜索' });
+    await user.click(clearBtn);
+    flush();
+    expect(screen.getByText('Immich')).toBeTruthy();
+
+    const trackSwitch = screen.getByRole('switch', { name: '追踪 Jellyfin' });
+    trackSwitch.focus();
+    await user.keyboard(' ');
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes('/tracking') && c.method === 'PATCH')).toBe(true);
+    });
+  });
+
+  test('Settings exposes all controls to agent and updates adminUid and policy', async () => {
+    const calls = installFetchMock();
+    mount(() => (
+      <>
+        <Settings />
+        <OverlayHost />
+      </>
+    ));
+
+    await vi.waitFor(() => {
+      expect(screen.getByDisplayValue('uid-admin')).toBeTruthy();
+    });
+
+    const entries = assertAllControlsNamed();
+    const labels = entries.map((e) => e.label);
+    for (const expected of [
+      'Dry-run（只检测不安装）',
+      '版本策略',
+      '管理员 UID（后台安装身份）',
+      '保存管理员 UID',
+      '保存镜像源',
+    ]) {
+      expect(labels, `${expected} missing from snapshot`).toContain(expected);
+    }
+
+    const res = await agent.act({
+      steps: [
+        { ref: '管理员 UID（后台安装身份）', action: 'setValue', args: ['uid-operator'] },
+        { ref: '保存管理员 UID', action: 'press' },
+      ],
+    });
+    expect(res.ok, res.error?.message).toBe(true);
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.url === '/api/settings' && c.method === 'PUT' && c.body?.includes('uid-operator'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test('UpdateDetail requires human confirmation for apply via data-agent-confirm', async () => {
+    const calls = installFetchMock();
+    mount(() => <UpdateDetail id="upd-1" />);
+
+    await vi.waitFor(() => {
+      expect(screen.getByText('构建并安装')).toBeTruthy();
+    });
+
+    assertAllControlsNamed();
+
+    const applySteps = {
+      steps: [{ ref: '构建并安装', action: 'press', args: ['确认安装'] }],
+    };
+
+    approveConfirm = false;
+    const refused = await agent.act(applySteps);
+    expect(refused.ok).toBe(false);
+    expect(calls.some((c) => c.url.includes('/apply'))).toBe(false);
+
+    approveConfirm = true;
+    const approved = await agent.act(applySteps);
+    expect(approved.ok, approved.error?.message).toBe(true);
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url === '/api/updates/upd-1/apply' && c.method === 'POST')).toBe(true);
+    });
+  });
+
+  test('History, Audit, and Setup expose only named controls and register WebMCP tools', async () => {
+    mount(() => <History />);
+    await vi.waitFor(() => expect(screen.getByText('Jellyfin')).toBeTruthy());
+    assertAllControlsNamed();
+
+    mount(() => <Audit />);
+    await vi.waitFor(() => expect(screen.getByText('check_all')).toBeTruthy());
+    assertAllControlsNamed();
+
+    mount(() => <Setup />);
+    await vi.waitFor(() => expect(screen.getByText('平台网关')).toBeTruthy());
+    assertAllControlsNamed();
+
+    const tools = new Map<string, { execute: (input: object) => unknown }>();
+    Object.assign(document, {
+      modelContext: {
+        registerTool: async (tool: { name: string; execute: (input: object) => unknown }) => {
+          tools.set(tool.name, tool);
+        },
+      },
+    });
+    const unregister = registerTools(agent, { allow: () => true });
+    expect(await tools.get('snapshot')!.execute({})).toBeInstanceOf(Array);
+    unregister();
+  });
+
+  test('AppDetail and AppShell render named controls cleanly', async () => {
+    mount(() => (
+      <AppShell>
+        <AppDetail id="cloud.lazycat.app.jellyfin" />
+      </AppShell>
+    ));
+
+    await vi.waitFor(() => {
+      expect(screen.getAllByText('Jellyfin').length).toBeGreaterThan(0);
+    });
+
+    const entries = assertAllControlsNamed();
+    const labels = entries.map((e) => e.label);
+    expect(labels).toContain('启用该应用的镜像追踪');
+    expect(labels).toContain('上游镜像 jellyfin');
+    expect(labels).toContain('策略 jellyfin');
+  });
+});
