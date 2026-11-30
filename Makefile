@@ -8,6 +8,7 @@ web:
 
 test:
 	cd backend && go test ./...
+	bun run test
 
 lint:
 	bun run lint
