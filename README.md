@@ -17,13 +17,17 @@
 | --- | --- |
 | ![概览](screenshots/overview.png) | ![应用](screenshots/apps.png) |
 
-| 上游源与版本来源 | 安装中（平台任务进度） |
+| 应用详情（镜像追踪） | 更新详情（Diff 与时间线） |
 | --- | --- |
-| ![上游源](screenshots/source.png) | ![安装中](screenshots/installing.png) |
+| ![应用详情](screenshots/app-detail.png) | ![更新详情](screenshots/update-detail.png) |
 
-| 安装完成 | 设置 |
+| 历史 | 设置 |
 | --- | --- |
-| ![完成](screenshots/done.png) | ![设置](screenshots/settings.png) |
+| ![历史](screenshots/history.png) | ![设置](screenshots/settings.png) |
+
+| 环境自检 | 移动端（390×844） |
+| --- | --- |
+| ![环境自检](screenshots/setup.png) | ![移动端](screenshots/mobile.png) |
 
 > 截图来自内置演示模式（合成数据），不含真实应用信息。
 
@@ -90,8 +94,8 @@ sh build.sh
 
 ```bash
 lzc-cli project lint
-lzc-cli project release -o watchtower-0.2.0.lpk
-lzc-cli app install watchtower-0.2.0.lpk
+lzc-cli project release -o watchtower-0.3.0.lpk
+lzc-cli app install watchtower-0.3.0.lpk
 ```
 
 > lzc-cli 2.0.9 没有 `project build`，发布包使用 `project release`。安装前如提示公钥未受信，按 CLI 输出的 `https://dev.<box>/auth?key=...` 用微服管理员账号授权一次。
@@ -159,6 +163,15 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 上游设置会以 `source_override` 落库，后续 LPK 重新扫描不会覆盖；`registry.lazycat.cloud` 且未配置上游的镜像保持 `no_upstream`，不会误报更新。
 
 ## 验证状态
+
+### 0.3.0 新前端（真实微服浏览器级 e2e，2026-11-30）
+
+- 部署：默认盒子 `jarrylab`（`lzc-cli 2.0.9`，lzcos ≥ 1.5.0，64 个已装应用）；0.2.0 → 0.3.0 覆盖安装成功，容器 `running (healthy)`。
+- 在**真实运行的容器**上用 Chromium 做浏览器级 e2e（1440×900 桌面 + 390×844 移动）：**34/34 通过**，0 未捕获脚本异常、0 失败请求（平台应用图标经未登录直连返回 401，属测试旁路预期，不计入）。
+- 覆盖：概览统计与 SSE、应用清单/搜索/「追踪中」筛选、应用详情镜像表与更新记录、历史筛选与更新详情（Diff / SHA256 / 时间线）、设置页三大板块与浅色/深色切换、环境自检与客户端能力矩阵、审计流水、移动端底部导航、「更多」抽屉与无横向溢出。
+- 鉴权旁路：测试经 SSH 隧道直连容器 8080，由 CDP 注入平台本应注入的 `X-HC-User-ID` / `X-HC-User-Role`；未经过微服登录页，也未验证真实懒猫客户端 WebShell 注入的 SDK 能力。
+
+### 0.2.0 及更早
 
 在一台真实懒猫微服（`lzc-cli 2.0.9`，lzcos ≥ 1.5.0）上完成过以下验证：
 
@@ -235,7 +248,7 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 ## 测试
 
 ```bash
-make test    # go test ./...
+make test    # go test ./... + bun run test
 make lint    # oxlint + tsc --noEmit
 make build   # 前端 + 双架构二进制
 ```
@@ -244,4 +257,15 @@ make build   # 前端 + 双架构二进制
 
 ## License
 
-MIT
+本项目以 **GNU Affero General Public License v3.0（GNU AGPLv3）** 发布。许可证全文见 [LICENSE](LICENSE)，SPDX 标识：`AGPL-3.0-only`。
+
+- 修改、分发或通过网络向他人提供本项目（含修改版），都必须遵守 GNU AGPLv3，包括按第 13 条向使用者提供完整源代码。
+- 版权声明、许可证文本与免责声明必须保留，衍生作品必须继续以 GNU AGPLv3 授权。
+
+### 作者明确声明：禁止二次发布
+
+**不允许任何人进行二次发布。** 未经版权持有人书面许可，不得重新打包、改名、镜像、Fork 后发布，或通过任何渠道再分发本项目及其修改版。
+
+**不允许任何人将本项目（含任何修改版）发布到武汉懒猫微服科技有限公司及其任何关联公司的平台、应用商店、Docker 镜像（包括 `registry.lazycat.cloud`）或其他任何分发渠道。**
+
+上述限制是本项目授权的组成部分，仅允许在遵守 GNU AGPLv3 与本声明的前提下自行构建、安装和使用。如需分发、上架或商业使用，请先取得版权持有人的书面授权；不同意本声明者请勿使用、复制或分发本项目。
