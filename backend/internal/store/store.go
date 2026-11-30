@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hexgu/lzc-watchtower/internal/model"
+	"github.com/hexgu/lzc-watchtower/internal/registry"
 	_ "modernc.org/sqlite"
 )
 
@@ -127,6 +129,16 @@ func (s *Store) migrate() error {
 			return err
 		}
 		if err := s.SetSetting("version_source_fix_v1", "1"); err != nil {
+			return err
+		}
+	}
+	// Floating runtime tags (postgres:16-alpine) used to qualify as the app
+	// version source; let the next scan re-pick only full version tags.
+	if v, _ := s.GetSetting("version_source_fix_v2"); v == "" {
+		if _, err := s.db.Exec(`UPDATE images SET version_source=0`); err != nil {
+			return err
+		}
+		if err := s.SetSetting("version_source_fix_v2", "1"); err != nil {
 			return err
 		}
 	}
@@ -340,6 +352,46 @@ func (s *Store) SetVersionSource(pkgID string, id int64) error {
 	return tx.Commit()
 }
 
+// EnsureVersionSource picks a full-version image when no source is set.
+// Floating tags (latest, 16-alpine) never qualify, so a runtime sidecar
+// cannot rename the app version.
+func (s *Store) EnsureVersionSource(pkgID string) error {
+	var src bool
+	if err := s.db.QueryRow(`SELECT COUNT(*) > 0 FROM images WHERE pkg_id=? AND version_source=1`, pkgID).Scan(&src); err != nil {
+		return err
+	}
+	if src {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT id, COALESCE(current_tag,'') FROM images WHERE pkg_id=? ORDER BY id`, pkgID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var bestID int64
+	bestScore := 0
+	for rows.Next() {
+		var id int64
+		var tag string
+		if err := rows.Scan(&id, &tag); err != nil {
+			return err
+		}
+		if !registry.IsVersionTag(tag) {
+			continue
+		}
+		if score := 1 + strings.Count(tag, "."); score > bestScore {
+			bestID, bestScore = id, score
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if bestID == 0 {
+		return nil
+	}
+	return s.SetVersionSource(pkgID, bestID)
+}
+
 // SetAllImagesEnabled turns tracking on or off for every image of an app.
 func (s *Store) SetAllImagesEnabled(pkgID string, enabled bool) error {
 	_, err := s.db.Exec(`UPDATE images SET enabled=? WHERE pkg_id=?`, boolInt(enabled), pkgID)
@@ -358,26 +410,6 @@ func (s *Store) AnyImagesEnabled(pkgID string) (bool, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM images WHERE pkg_id=? AND enabled=1`, pkgID).Scan(&n)
 	return n > 0, err
-}
-
-// EnsureVersionSource picks the first image when no version source is set.
-func (s *Store) EnsureVersionSource(pkgID string) error {
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM images WHERE pkg_id=? AND version_source=1`, pkgID).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-	var id int64
-	err := s.db.QueryRow(`SELECT id FROM images WHERE pkg_id=? ORDER BY id LIMIT 1`, pkgID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return s.SetVersionSource(pkgID, id)
 }
 
 // CreateUpdate inserts a candidate update.
@@ -528,6 +560,14 @@ func boolInt(b bool) int {
 func (s *Store) SetImageCheck(id int64, latestRef, latestDigest, status, errMsg string, at int64) error {
 	_, err := s.db.Exec(`UPDATE images SET latest_ref=?, latest_digest=?, status=?, error=?, last_checked_at=? WHERE id=?`,
 		latestRef, latestDigest, status, errMsg, at, id)
+	return err
+}
+
+// SetImageDigest records the resolved digest of the current reference while
+// keeping the configured pull reference intact.
+func (s *Store) SetImageDigest(pkgID, service, location, tag, digest string) error {
+	_, err := s.db.Exec(`UPDATE images SET current_tag=?, current_digest=?, last_checked_at=?
+		WHERE pkg_id=? AND service=? AND location=?`, tag, digest, now(), pkgID, service, location)
 	return err
 }
 

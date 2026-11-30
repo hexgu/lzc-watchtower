@@ -333,21 +333,27 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 		}
 		local, _, _ := engine.RegistryView(s.eng).MapRef(ref)
 		originVersion := registry.IsVersionTag(target.CurrentTag)
+		// A tag typed by the operator wins verbatim. Only a bare repository
+		// borrows the app version, which is the shape of store cache refs.
+		explicitTag := hasExplicitTag(body.UpstreamRef)
 		baseline := target.CurrentTag
-		if ref.Tag != "" && ref.Tag != "latest" {
+		if explicitTag && ref.Tag != "" {
 			baseline = ref.Tag
 		}
-		if !registry.IsVersionTag(baseline) && app != nil && registry.IsVersionTag(app.Version) {
+		if baseline == "" {
+			baseline = "latest"
+		}
+		if !explicitTag && !registry.IsVersionTag(baseline) && app != nil && registry.IsVersionTag(app.Version) {
 			baseline = app.Version
 		}
 		policy, policyJSON := target.Policy, target.PolicyJSON
-		if registry.IsVersionTag(baseline) {
-			if !originVersion || policy == "" || policy == registry.PolicyPinned {
-				policy = registry.PolicyRegex
-				policyJSON = `{"kind":"regex","regex":"^(?P<version>[vV]?\\d+(?:\\.\\d+)*)"}`
-			}
-		} else if ref.Tag == "latest" {
-			policy, policyJSON = registry.PolicyDigest, ""
+		switch {
+		case explicitTag || !registry.IsVersionTag(baseline):
+			p := registry.DefaultPolicy(baseline)
+			policy, policyJSON = p.Kind, ""
+		case !originVersion || policy == "" || policy == registry.PolicyPinned:
+			policy = registry.PolicyRegex
+			policyJSON = `{"kind":"regex","regex":"^(?P<version>[vV]?\\d+(?:\\.\\d+)*)"}`
 		}
 		pull := local.WithTag(baseline).String()
 		if body.PullRef != "" {
@@ -729,4 +735,17 @@ func repoPath(ref string) string {
 		return rest
 	}
 	return s
+}
+
+// hasExplicitTag reports whether a reference names a tag. The tag is the
+// ":..." in the last path segment, so a registry port does not count.
+func hasExplicitTag(ref string) bool {
+	seg := ref
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	if i := strings.Index(seg, "@"); i >= 0 {
+		seg = seg[:i]
+	}
+	return strings.Contains(seg, ":")
 }

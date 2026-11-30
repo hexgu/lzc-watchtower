@@ -39,10 +39,10 @@
 | 支持性判定 | 无本地 LPK、内嵌镜像、模板化镜像、多实例、更新器自身 |
 | 追踪选择 | 逐应用开关，新应用默认不追踪；只有开启的应用参与定时检查 |
 | 上游镜像覆盖 | 商店缓存镜像（`registry.lazycat.cloud`）可指定官方上游，检测走镜像、写回 LPK |
-| 镜像追踪 | 逐服务策略：`digest` / `semver` / `regex` / `pinned` |
+| 镜像追踪 | 逐服务策略：`digest` / `semver` / `regex` / `pinned`；`16-alpine` 这类浮动 tag 自动按 digest 跟随 |
 | 镜像源映射 | `docker.io → docker.1ms.run`、`ghcr.io → ghcr.nju.edu.cn`，只改写 registry，保留仓库路径 |
 | 候选与 diff | 旧引用 → 新引用、digest、major 跳变、风险级别 |
-| LPK 重打包 | 保留容器格式、注释、引号、条目顺序与权限；默认版本取版本来源镜像的 Docker tag（如 `1.5.2`） |
+| LPK 重打包 | 保留容器格式、注释、引号、条目顺序与权限；版本来源只认完整版本 tag（如 `1.5.2`），运行环境镜像不会改写应用版本 |
 | 安装 | 一次性 token + 15 分钟 TTL 的包下载地址，`InstallLPK{wait_unit_done:false}`，轮询 `QueryPendingTask` |
 | 校验 | 安装后 `QueryApplication` + 重读 `/lpks/<pkgid>.lpk` 校验镜像引用 |
 | 回滚 | 安装前保留旧包，手动触发「回滚」，不自动回滚 |
@@ -94,8 +94,8 @@ sh build.sh
 
 ```bash
 lzc-cli project lint
-lzc-cli project release -o watchtower-0.3.2.lpk
-lzc-cli app install watchtower-0.3.2.lpk
+lzc-cli project release -o watchtower-0.3.3.lpk
+lzc-cli app install watchtower-0.3.3.lpk
 ```
 
 > lzc-cli 2.0.9 没有 `project build`，发布包使用 `project release`。安装前如提示公钥未受信，按 CLI 输出的 `https://dev.<box>/auth?key=...` 用微服管理员账号授权一次。
@@ -144,8 +144,9 @@ lzc-docker logs --tail 100 cloudlazycatappwatchtower-app-1
 
 1. 输入 `docker.io/linuxserver/transmission`（或 `ghcr.io/owner/repo`），点「保存源」。
 2. 保存后应用自动变为「支持」并加入追踪；检测源保存官方地址 `docker.io/linuxserver/transmission`，运行时按镜像源映射，写回镜像默认也是镜像站地址。
-3. 若不想经过镜像站，可在同一输入框填写带 tag 的写入地址，或直接改「策略」。
-4. 「版本来源」单选决定应用版本取哪个镜像的 Docker tag（默认自动选与应用同名、版本号最完整的镜像）。
+3. 输入里带 tag 时以该 tag 为准，例如 `docker.io/library/postgres:16-alpine` 会原样写入 `:16-alpine`；不带 tag 时才回落到应用版本。
+4. 若不想经过镜像站，可在同一输入框填写带 tag 的写入地址，或直接改「策略」。
+5. 「版本来源」单选决定应用版本取哪个镜像的 Docker tag（只会自动选 `x.y.z` 这类完整版本 tag；`latest`、`16-alpine` 等浮动 tag 不会成为版本来源）。
 
 API 等价操作：
 
@@ -162,7 +163,26 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 
 上游设置会以 `source_override` 落库，后续 LPK 重新扫描不会覆盖；`registry.lazycat.cloud` 且未配置上游的镜像保持 `no_upstream`，不会误报更新。
 
+### 镜像标签如何识别
+
+| Tag 形态 | 默认策略 | 行为 |
+| --- | --- | --- |
+| `1.2.3`、`v1.2.3`、`4.1.4-r0` | `semver` | 同 major 内取最大，prefix/suffix 必须一致 |
+| `1.2`、`16.6` 等 | `semver` | 按数字元组比较，同 major 内取最大 |
+| `16`、`16-alpine`、`latest`、`stable`、`nightly` | `digest` | tag 不变，digest 变即更新；`postgres:16-alpine` 属于这一类 |
+| `240915`、`81f735…`、`pg16` | `pinned` | 视为固定快照；可在镜像表里手动改成 `digest` 或 `semver` |
+
+显式填写上游 tag 后，策略会按该 tag 重新判定；之后仍可在「更新策略」里覆盖。
+
 ## 验证状态
+
+### 0.3.3 非主镜像与浮动 tag（2026-11-30）
+
+- 显式上游 tag 原样生效：`docker.io/library/postgres:16-alpine` 保存后 `currentTag=16-alpine`、`policy=digest`，不再被应用版本覆盖。
+- 浮动 tag 按 digest 跟随：镜像站实测 `postgres:16-alpine` 解析为 `sha256:f2f987…`；把基线改旧后检查能生成候选，写回引用为 `docker.1ms.run/library/postgres:16-alpine@sha256:f2f987…`。
+- 运行环境镜像不再冒充版本来源：只有完整版本 tag 才能作为版本来源；侧车 tag 变化不会改写应用版本。
+- 首次 digest 基线不再覆盖写入地址（此前会把已配置的镜像站/上游引用退回商店缓存地址）。
+- 测试：`go test ./...` 全通过；`WATCHTOWER_LIVE_REGISTRY=1 go test ./internal/registry -run TestLivePostgres16Alpine` 实测通过；前端 lint / typecheck / 16 tests 通过。
 
 ### 0.3.2 应用列表分栏（2026-11-30）
 

@@ -2,16 +2,22 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hexgu/lzc-watchtower/internal/config"
 	"github.com/hexgu/lzc-watchtower/internal/engine"
+	"github.com/hexgu/lzc-watchtower/internal/model"
 	"github.com/hexgu/lzc-watchtower/internal/pkgserve"
 	"github.com/hexgu/lzc-watchtower/internal/platform"
+	"github.com/hexgu/lzc-watchtower/internal/registry"
 	"github.com/hexgu/lzc-watchtower/internal/store"
 )
 
@@ -118,4 +124,78 @@ func TestDemoServesApps(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("demo apps: %d", resp.StatusCode)
 	}
+}
+
+func TestHasExplicitTag(t *testing.T) {
+	cases := map[string]bool{
+		"nginx":                                    false,
+		"docker.io/library/postgres":               false,
+		"localhost:5000/foo":                       false,
+		"docker.io/library/postgres:16":            true,
+		"localhost:5000/foo:16-alpine":             true,
+		"docker.io/library/postgres:16@sha256:abc": true,
+	}
+	for ref, want := range cases {
+		if got := hasExplicitTag(ref); got != want {
+			t.Errorf("hasExplicitTag(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}
+
+func TestExplicitUpstreamTagWins(t *testing.T) {
+	ts := testServer(t, true)
+	const pkg = "cloud.lazycat.app.transmission"
+	img := appImage(t, ts, pkg)
+	put := func(upstream string) {
+		body := fmt.Sprintf(`{"upstreamRef":%q}`, upstream)
+		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/api/apps/%s/images/%d", ts.URL, pkg, img.ID), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			var buf strings.Builder
+			io.Copy(&buf, resp.Body)
+			t.Fatalf("save %s: %d %s", upstream, resp.StatusCode, buf.String())
+		}
+	}
+	// A bare repository borrows the app version (store cache refs).
+	put("docker.io/linuxserver/transmission")
+	img = appImage(t, ts, pkg)
+	if img.CurrentTag != "4.1.4" || img.Policy != registry.PolicyRegex {
+		t.Fatalf("bare repo = tag %q policy %q", img.CurrentTag, img.Policy)
+	}
+	// An explicit tag is used verbatim, even though the app version is 4.1.4.
+	put("docker.io/library/postgres:16-alpine")
+	img = appImage(t, ts, pkg)
+	if img.CurrentTag != "16-alpine" {
+		t.Fatalf("current tag = %q, want 16-alpine", img.CurrentTag)
+	}
+	if img.Policy != registry.PolicyDigest {
+		t.Fatalf("policy = %q, want digest", img.Policy)
+	}
+	if want := "docker.1ms.run/library/postgres:16-alpine"; img.PullRef != want {
+		t.Fatalf("pull ref = %q, want %q", img.PullRef, want)
+	}
+}
+
+func appImage(t *testing.T, ts *httptest.Server, pkg string) model.Image {
+	t.Helper()
+	resp := get(t, ts, "/api/apps/"+pkg, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get app: %d", resp.StatusCode)
+	}
+	var detail struct {
+		Images []model.Image `json:"images"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Images) != 1 {
+		t.Fatalf("images = %d, want 1", len(detail.Images))
+	}
+	return detail.Images[0]
 }

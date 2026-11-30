@@ -172,6 +172,12 @@ func matchGroup(re *regexp.Regexp, m []string, name string) string {
 	return ""
 }
 
+// versionSuffix reports whether a tag's suffix is semver metadata rather than
+// the rest of a content hash (81f735f...) or a prerelease word (16beta1).
+func versionSuffix(suffix string) bool {
+	return suffix == "" || strings.HasPrefix(suffix, "-") || strings.HasPrefix(suffix, "+")
+}
+
 func isPrerelease(suffix string) bool {
 	for _, p := range []string{"-alpha", "-beta", "-rc", ".alpha", ".beta", ".rc"} {
 		if strings.HasPrefix(strings.ToLower(suffix), p) {
@@ -181,15 +187,32 @@ func isPrerelease(suffix string) bool {
 	return false
 }
 
+// channelTags are moving aliases: the tag stays, the digest advances.
+var channelTags = map[string]bool{
+	"latest": true, "stable": true, "edge": true, "main": true, "master": true,
+	"nightly": true, "dev": true, "develop": true, "testing": true, "rolling": true,
+}
+
 // DefaultPolicy guesses a sensible policy for a tag.
 func DefaultPolicy(tag string) Policy {
-	if tag == "" || tag == "latest" || tag == "stable" || tag == "edge" || tag == "main" || tag == "master" {
+	t := strings.ToLower(strings.TrimSpace(tag))
+	if t == "" || channelTags[t] {
 		return Policy{Kind: PolicyDigest}
 	}
-	if _, ok := parseSemver(tag); ok {
-		return Policy{Kind: PolicySemver}
+	v, ok := parseSemver(tag)
+	if !ok || !versionSuffix(v.suffix) {
+		return Policy{Kind: PolicyPinned}
 	}
-	return Policy{Kind: PolicyPinned}
+	// A major-only tag such as 16 or 16-alpine is a moving alias for the
+	// newest release in that line; only a digest check sees it change.
+	// Dated snapshots (240915) and prereleases (16beta1) stay pinned.
+	if len(v.nums) == 1 {
+		if v.nums[0] < 1000 {
+			return Policy{Kind: PolicyDigest}
+		}
+		return Policy{Kind: PolicyPinned}
+	}
+	return Policy{Kind: PolicySemver}
 }
 
 // IsVersionTag reports whether a tag looks like a real version rather than a
@@ -203,6 +226,5 @@ func IsVersionTag(tag string) bool {
 	if !strings.Contains(m[2], ".") {
 		return false
 	}
-	suffix := m[3]
-	return suffix == "" || strings.HasPrefix(suffix, "-") || strings.HasPrefix(suffix, "+")
+	return versionSuffix(m[3])
 }

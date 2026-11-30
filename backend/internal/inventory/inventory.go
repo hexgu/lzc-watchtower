@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -126,16 +125,17 @@ func buildImages(pkgID string, pkg *lpk.Package, cfg registry.RegistryConfig) ([
 			needsSource = true
 		}
 		out = append(out, model.Image{
-			PkgID:      pkgID,
-			Service:    f.Service,
-			Location:   f.Location,
-			OriginRef:  f.Value,
-			CurrentRef: f.Value,
-			CurrentTag: ref.Tag,
-			CheckRepo:  checkRepo,
-			PullRef:    pullRef,
-			Policy:     registry.DefaultPolicy(ref.Tag).Kind,
-			Status:     status,
+			PkgID:         pkgID,
+			Service:       f.Service,
+			Location:      f.Location,
+			OriginRef:     f.Value,
+			CurrentRef:    f.Value,
+			CurrentTag:    ref.Tag,
+			CurrentDigest: ref.Digest,
+			CheckRepo:     checkRepo,
+			PullRef:       pullRef,
+			Policy:        registry.DefaultPolicy(ref.Tag).Kind,
+			Status:        status,
 		})
 	}
 	chooseVersionSource(pkgID, out)
@@ -145,31 +145,26 @@ func buildImages(pkgID string, pkg *lpk.Package, cfg registry.RegistryConfig) ([
 	return out, ""
 }
 
-var versionTagRe = regexp.MustCompile(`^[vV]?\d+(\.\d+)+`)
-
 // chooseVersionSource marks the image whose Docker tag should become the
 // application version: the image named like the app wins, then the tag with
-// the most version components.
+// the most version components. Floating tags (latest, 16-alpine) never
+// qualify, so a runtime sidecar cannot rename the app version.
 func chooseVersionSource(pkgID string, imgs []model.Image) {
 	if len(imgs) == 0 {
 		return
 	}
 	slug := strings.TrimPrefix(pkgID, "cloud.lazycat.app.")
-	best, bestScore := -1, -1
+	best, bestScore := -1, 0
 	for i := range imgs {
-		score := 0
-		ref, err := registry.ParseRef(imgs[i].OriginRef)
-		if err == nil {
+		if !registry.IsVersionTag(imgs[i].CurrentTag) {
+			continue
+		}
+		score := 20 + strings.Count(imgs[i].CurrentTag, ".")*5
+		if ref, err := registry.ParseRef(imgs[i].OriginRef); err == nil {
 			parts := strings.Split(ref.Repository, "/")
 			if strings.EqualFold(parts[len(parts)-1], slug) {
 				score += 100
 			}
-		}
-		if versionTagRe.MatchString(imgs[i].CurrentTag) {
-			score += 20 + strings.Count(imgs[i].CurrentTag, ".")*5
-		}
-		if imgs[i].CurrentTag == "latest" || imgs[i].CurrentTag == "stable" || imgs[i].CurrentTag == "edge" {
-			score -= 10
 		}
 		if score > bestScore {
 			best, bestScore = i, score

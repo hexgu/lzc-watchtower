@@ -171,3 +171,42 @@ func TestEmptyListsAreArrays(t *testing.T) {
 		t.Fatalf("audit=%#v err=%v (nil slice marshals to null)", aud, err)
 	}
 }
+
+func TestEnsureVersionSourceSkipsFloatingTags(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.ReplaceImages(pkg, []model.Image{
+		{Service: "db", Location: "manifest", CurrentTag: "16-alpine"},
+		{Service: "app", Location: "manifest", CurrentTag: "0.0.1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureVersionSource(pkg); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ := s.ListImages(pkg)
+	for _, im := range imgs {
+		if im.VersionSource != (im.Service == "app") {
+			t.Fatalf("%s version source = %v", im.Service, im.VersionSource)
+		}
+	}
+
+	onlyFloating := "cloud.lazycat.app.float"
+	if err := s.ReplaceImages(onlyFloating, []model.Image{
+		{Service: "db", Location: "manifest", CurrentTag: "16-alpine"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureVersionSource(onlyFloating); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ = s.ListImages(onlyFloating)
+	if imgs[0].VersionSource {
+		t.Fatal("floating tag must not become the version source")
+	}
+}

@@ -47,14 +47,24 @@ func TestSemverSelect(t *testing.T) {
 }
 
 func TestDefaultPolicy(t *testing.T) {
-	if DefaultPolicy("latest").Kind != PolicyDigest {
-		t.Fatal("latest should be digest")
+	cases := map[string]string{
+		"latest":              PolicyDigest,
+		"stable":              PolicyDigest,
+		"nightly":             PolicyDigest,
+		"16-alpine":           PolicyDigest, // postgres:16-alpine moves within 16.x
+		"16":                  PolicyDigest,
+		"1.27-slim":           PolicySemver,
+		"240915":              PolicyPinned, // dated snapshot
+		"pg16":                PolicyPinned,
+		"81f735fafaa4":        PolicyPinned,
+		"1.2.3":               PolicySemver,
+		"16.6-alpine":         PolicySemver,
+		"v5.2.4-libtorrentv1": PolicySemver,
 	}
-	if DefaultPolicy("1.2.3").Kind != PolicySemver {
-		t.Fatal("1.2.3 should be semver")
-	}
-	if DefaultPolicy("pg16").Kind != PolicyPinned {
-		t.Fatal("pg16 should be pinned")
+	for tag, want := range cases {
+		if got := DefaultPolicy(tag).Kind; got != want {
+			t.Errorf("DefaultPolicy(%q) = %q, want %q", tag, got, want)
+		}
 	}
 }
 

@@ -263,8 +263,9 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 			e.st.SetImageCheck(im.ID, latestRef, res.Digest, "OK", "", now)
 		}
 		if res != nil && im.CurrentDigest == "" && res.Tag == im.CurrentTag {
-			// First observation of a fixed tag: record its digest as the baseline.
-			e.st.SetImageCurrent(pkgID, im.Service, im.Location, im.CurrentRef, im.CurrentTag, res.Digest)
+			// First observation of a fixed tag: record its digest as the baseline,
+			// without discarding the configured pull reference.
+			e.st.SetImageDigest(pkgID, im.Service, im.Location, im.CurrentTag, res.Digest)
 			continue
 		}
 		if res == nil || sameImage(im, res) {
@@ -370,12 +371,8 @@ func (e *Engine) versionTag(pkgID string, changes []model.ImageChange) (string, 
 			return "", src.Service
 		}
 	}
-	for _, ch := range changes {
-		ref, err := registry.ParseRef(ch.ToRef)
-		if err == nil && versionTagRe.MatchString(ref.Tag) {
-			return ref.Tag, ch.Service
-		}
-	}
+	// No version source: never borrow a sidecar tag (a postgres bump must not
+	// rename the app); keep the current version instead.
 	return "", ""
 }
 

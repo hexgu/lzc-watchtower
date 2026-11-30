@@ -70,3 +70,31 @@ func TestVersionSourcePrefersAppImage(t *testing.T) {
 		t.Fatalf("version source = %q, want beszel", src)
 	}
 }
+
+func TestVersionSourceSkipsFloatingTags(t *testing.T) {
+	raw := tarLPK(map[string]string{
+		"package.yml": "package: cloud.lazycat.app.demo\nversion: \"1.0.0\"\n",
+		"lzc-manifest.yml": `services:
+  app:
+    image: docker.1ms.run/example/demo:latest
+  db:
+    image: docker.1ms.run/library/postgres:16-alpine
+`,
+	})
+	p, err := lpk.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgs, reason := buildImages("cloud.lazycat.app.demo", p, registry.RegistryConfig{})
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	for _, im := range imgs {
+		if im.VersionSource {
+			t.Fatalf("floating tag %q must not be the version source", im.CurrentTag)
+		}
+		if im.Service == "db" && im.Policy != registry.PolicyDigest {
+			t.Fatalf("16-alpine policy = %q, want digest", im.Policy)
+		}
+	}
+}
