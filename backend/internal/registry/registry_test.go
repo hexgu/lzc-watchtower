@@ -1,0 +1,146 @@
+package registry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestParseRef(t *testing.T) {
+	cases := []struct{ in, registry, repo, tag string }{
+		{"nginx", "docker.io", "library/nginx", "latest"},
+		{"nginx:1.25", "docker.io", "library/nginx", "1.25"},
+		{"ghcr.io/linuxserver/qbittorrent:5.2.4", "ghcr.io", "linuxserver/qbittorrent", "5.2.4"},
+		{"docker.1ms.run/library/redis:7", "docker.1ms.run", "library/redis", "7"},
+		{"localhost:5000/foo/bar:dev", "localhost:5000", "foo/bar", "dev"},
+	}
+	for _, c := range cases {
+		r, err := ParseRef(c.in)
+		if err != nil {
+			t.Fatalf("%s: %v", c.in, err)
+		}
+		if r.Registry != c.registry || r.Repository != c.repo || r.Tag != c.tag {
+			t.Fatalf("%s = %+v", c.in, r)
+		}
+	}
+}
+
+func TestSemverSelect(t *testing.T) {
+	p := Policy{Kind: PolicySemver}
+	tags := []string{"v5.2.1-libtorrentv1", "v5.2.4-libtorrentv1", "v5.3.0-libtorrentv1", "v6.0.0-libtorrentv1", "latest"}
+	got, err := p.Select("v5.2.1-libtorrentv1", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "v5.3.0-libtorrentv1" {
+		t.Fatalf("got %q, want v5.3.0-libtorrentv1 (major guard)", got)
+	}
+	p.AllowMajor = true
+	got, _ = p.Select("v5.2.1-libtorrentv1", tags)
+	if got != "v6.0.0-libtorrentv1" {
+		t.Fatalf("got %q, want v6.0.0-libtorrentv1", got)
+	}
+}
+
+func TestDefaultPolicy(t *testing.T) {
+	if DefaultPolicy("latest").Kind != PolicyDigest {
+		t.Fatal("latest should be digest")
+	}
+	if DefaultPolicy("1.2.3").Kind != PolicySemver {
+		t.Fatal("1.2.3 should be semver")
+	}
+	if DefaultPolicy("pg16").Kind != PolicyPinned {
+		t.Fatal("pg16 should be pinned")
+	}
+}
+
+func TestClientAgainstFakeRegistry(t *testing.T) {
+	tags := []string{"1.0.0", "1.1.0", "1.2.0", "2.0.0"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tags/list"):
+			json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Docker-Content-Digest", "sha256:abc123")
+			w.Header().Set("Content-Type", manifestAccept)
+			fmt.Fprint(w, `{"schemaVersion":2}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	ref, _ := ParseRef(host + "/library/app:1.0.0")
+	c := NewClient(RegistryConfig{})
+	res, err := c.Resolve(context.Background(), ref, Policy{Kind: PolicySemver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Tag != "1.2.0" || res.Digest != "sha256:abc123" {
+		t.Fatalf("resolution = %+v", res)
+	}
+}
+
+func TestIsVersionTag(t *testing.T) {
+	for _, tag := range []string{"4.1.4", "v1.2.3", "4.1.4-r0", "1.2.3+build"} {
+		if !IsVersionTag(tag) {
+			t.Errorf("%q should be a version", tag)
+		}
+	}
+	for _, tag := range []string{"81f735fafaa405a3", "latest", "stable", "240915"} {
+		if IsVersionTag(tag) {
+			t.Errorf("%q should not be a version", tag)
+		}
+	}
+}
+
+func TestRegexRejectsSameVersion(t *testing.T) {
+	p := Policy{Kind: PolicyRegex, Regex: `^(?P<version>[vV]?\d+(?:\.\d+)*)`}
+	tags := []string{"4.1.4-r0-ls370", "4.1.4-r0-ls371", "4.1.3-r0"}
+	got, err := p.Select("4.1.4", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("same version should not be an update, got %q", got)
+	}
+	tags = append(tags, "4.1.5-r0")
+	got, err = p.Select("4.1.4", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "4.1.5-r0" {
+		t.Fatalf("got %q, want 4.1.5-r0", got)
+	}
+}
+
+func TestTagsFollowRelativeNextLink(t *testing.T) {
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/demo/tags/list", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("last") == "" {
+			w.Header().Set("Link", "</v2/demo/tags/list?last=2>; rel=\"next\"")
+			json.NewEncoder(w).Encode(map[string]any{"tags": []string{"1", "2"}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tags": []string{"3"}})
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	ref, _ := ParseRef(host + "/demo:1")
+	tags, _, err := NewClient(RegistryConfig{}).Tags(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 3 {
+		t.Fatalf("tags = %v", tags)
+	}
+}

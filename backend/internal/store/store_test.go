@@ -1,0 +1,157 @@
+package store
+
+import (
+	"testing"
+
+	"github.com/hexgu/lzc-watchtower/internal/model"
+)
+
+func TestStoreRoundTrip(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.SetSetting("admin_uid", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.GetSetting("admin_uid"); v != "u1" {
+		t.Fatalf("setting = %q", v)
+	}
+
+	app := model.App{PkgID: "cloud.lazycat.app.demo", Version: "1.0.0", Title: "Demo", Supported: true}
+	if err := s.UpsertApp(app); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := s.ListApps()
+	if err != nil || len(apps) != 1 {
+		t.Fatalf("apps=%v err=%v", apps, err)
+	}
+
+	if err := s.ReplaceImages(app.PkgID, []model.Image{{Service: "web", Location: "manifest", CurrentRef: "nginx:1", Policy: "semver", Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, err := s.ListImages(app.PkgID)
+	if err != nil || len(imgs) != 1 || imgs[0].Service != "web" {
+		t.Fatalf("images=%v err=%v", imgs, err)
+	}
+
+	u := model.Update{ID: "upd1", PkgID: app.PkgID, State: "AVAILABLE", FromVersion: "1.0.0", ToVersion: "1.0.1"}
+	if err := s.CreateUpdate(u); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateState("upd1", "APPROVED", func(u *model.Update) { u.ApprovedAt = 42 }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetUpdate("upd1")
+	if err != nil || got.State != "APPROVED" || got.ApprovedAt != 42 {
+		t.Fatalf("update=%+v err=%v", got, err)
+	}
+}
+
+func TestSourceOverrideSurvivesRescan(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.UpsertApp(model.App{PkgID: pkg, Version: "4.1.4", Supported: false, UnsupportedReason: "no_upstream"}); err != nil {
+		t.Fatal(err)
+	}
+	base := model.Image{Service: "web", Location: "manifest",
+		OriginRef: "registry.lazycat.cloud/x/web:abc123", CurrentRef: "registry.lazycat.cloud/x/web:abc123",
+		CurrentTag: "abc123", PullRef: "registry.lazycat.cloud/x/web:abc123", Policy: "semver"}
+	if err := s.ReplaceImages(pkg, []model.Image{base}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, err := s.ListImages(pkg)
+	if err != nil || len(imgs) != 1 {
+		t.Fatalf("images=%v err=%v", imgs, err)
+	}
+	id := imgs[0].ID
+	if err := s.SetImageSource(pkg, id, base.OriginRef, "docker.1ms.run/x/web", "docker.1ms.run/x/web:4.1.4", "4.1.4", "regex", `{"kind":"regex","regex":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	// A rescan must not wipe the user's source or baseline tag.
+	rescan := base
+	rescan.OriginRef = "registry.lazycat.cloud/x/web:def456"
+	rescan.CurrentRef = "registry.lazycat.cloud/x/web:def456"
+	rescan.CurrentTag = "def456"
+	rescan.PullRef = "registry.lazycat.cloud/x/web:def456"
+	if err := s.ReplaceImages(pkg, []model.Image{rescan}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ = s.ListImages(pkg)
+	im := imgs[0]
+	if im.CheckRepo != "docker.1ms.run/x/web" || im.PullRef != "docker.1ms.run/x/web:4.1.4" || im.CurrentTag != "4.1.4" || im.Policy != "regex" || !im.SourceOverride {
+		t.Fatalf("source override lost: %+v", im)
+	}
+	if im.OriginRef != "registry.lazycat.cloud/x/web:def456" {
+		t.Fatalf("origin ref not updated: %q", im.OriginRef)
+	}
+}
+
+func TestImageTrackingToggle(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.ReplaceImages(pkg, []model.Image{{Service: "web", Location: "manifest"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.AnyImagesEnabled(pkg); ok {
+		t.Fatal("new images should be opt-in")
+	}
+	if err := s.SetAllImagesEnabled(pkg, true); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.AnyImagesEnabled(pkg); !ok {
+		t.Fatal("tracking toggle did not enable images")
+	}
+}
+
+func TestVersionSourcePreservedAcrossRescan(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pkg := "cloud.lazycat.app.demo"
+	if err := s.ReplaceImages(pkg, []model.Image{
+		{Service: "curl", Location: "manifest", CurrentTag: "8.10.1", VersionSource: true},
+		{Service: "app", Location: "manifest", CurrentTag: "1.2.3"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ := s.ListImages(pkg)
+	var appID int64
+	for _, im := range imgs {
+		if im.Service == "app" {
+			appID = im.ID
+		}
+	}
+	if err := s.SetVersionSource(pkg, appID); err != nil {
+		t.Fatal(err)
+	}
+	// Inventory now prefers the "curl" image; the user's choice must win.
+	if err := s.ReplaceImages(pkg, []model.Image{
+		{Service: "curl", Location: "manifest", CurrentTag: "8.10.1", VersionSource: true},
+		{Service: "app", Location: "manifest", CurrentTag: "1.2.3"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ = s.ListImages(pkg)
+	var sources []string
+	for _, im := range imgs {
+		if im.VersionSource {
+			sources = append(sources, im.Service)
+		}
+	}
+	if len(sources) != 1 || sources[0] != "app" {
+		t.Fatalf("version sources = %v, want [app]", sources)
+	}
+}
