@@ -215,6 +215,7 @@ curl 'https://<box>/api/apps/<pkgId>/release-notes?version=1.120.0'
 - GitHub 限流：每仓库 10 分钟缓存 + `ETag` 条件请求；`403/429` 记录 `X-RateLimit-Reset` 并在恢复前停止请求；有缓存时继续展示并标注「缓存内容」。
 - 设置页可填写 GitHub Token（AES-GCM 加密落库，只发给配置的 GitHub API 地址），额度从 60 次/小时提升到 5000 次/小时；保存/清除 Token 会清空缓存并解除等待。
 - 测试：后端 `go test ./...` 全通过（新增 release 客户端、限流、304、Token、homepage 解析、手动覆盖用例）；前端 `oxlint` / `tsc --noEmit` / 20 tests 通过；新增浏览器级 BDD E2E（`bun run e2e`）**24/24 通过**，覆盖 Release 正文、私有仓库提示、Token 生效、手动仓库、移动端布局与限流恢复提示。
+- 真实微服 `jarrylab`：0.3.4 → 0.3.5 覆盖安装成功，容器 `Up (healthy)`；22/64 个应用的 homepage 解析出 GitHub 仓库，`almarelay` 回落展示最新 `v1.5.0`、`iyuu-rust` 精确匹配 `v0.4.8`；同一仓库二次请求命中缓存、不额外消耗限额；手动指定 `henrygd/beszel` 生效并可清空。
 - 截图：`screenshots/update-detail.png`、`app-detail.png`、`settings.png`、`mobile.png` 已用 0.3.5 演示模式重新生成。
 
 ### 0.3.4 浮动别名落成具体 tag（2026-11-30）
