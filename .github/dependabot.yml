@@ -1,0 +1,38 @@
+# Dependabot 版本更新。安全告警/安全更新在仓库 Settings → Advanced Security 里开启
+# （bun 生态只支持版本更新，不支持安全更新 PR）。
+version: 2
+
+updates:
+  # 前端：Solid 2.0 SPA，bun 管理依赖（bun.lock 文本锁文件，需 bun >= 1.1.39）
+  - package-ecosystem: "bun"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # 平台 SDK 单独成 PR，升级需要对照懒猫文档人工验证
+      platform-sdk:
+        patterns: ["@ui-sdk/*", "@lazycatcloud/*"]
+      # 其余 minor/patch 合并成一个 PR；major 各开一个 PR 供逐项评审
+      frontend-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # 后端：Go modules
+  - package-ecosystem: "gomod"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      go-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
