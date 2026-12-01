@@ -242,6 +242,26 @@ func channelPrefix(tag string) (string, bool) {
 	return "", false
 }
 
+// Validate reports whether p can select versions from tag. A strategy that
+// cannot parse its own current tag would fail every check with invalid_ref, so
+// the API refuses to store the combination.
+func (p Policy) Validate(tag string) error {
+	if tag == "" {
+		return nil
+	}
+	switch p.Kind {
+	case PolicySemver:
+		if _, ok := parseSemver(tag); !ok {
+			return fmt.Errorf("tag %q is not a semantic version", tag)
+		}
+	case PolicyDated:
+		if _, _, _, ok := parseDated(tag); !ok {
+			return fmt.Errorf("tag %q is not a timestamp release", tag)
+		}
+	}
+	return nil
+}
+
 // DefaultPolicy guesses a sensible policy for a tag.
 func DefaultPolicy(tag string) Policy {
 	t := strings.ToLower(strings.TrimSpace(tag))

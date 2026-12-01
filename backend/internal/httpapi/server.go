@@ -405,23 +405,40 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 		// A tag typed by the operator wins verbatim. Only a bare repository
 		// borrows the app version, which is the shape of store cache refs.
 		explicitTag := hasExplicitTag(body.UpstreamRef)
-		checkTag := target.CheckTag
-		if checkTag == "" {
-			checkTag = target.CurrentTag
+		// A tag configured for another repository means nothing here, so
+		// switching the upstream drops it instead of carrying it over.
+		repoChanged := target.CheckRepo != "" && ref.Name() != target.CheckRepo
+		prevTag := target.CheckTag
+		if repoChanged && !explicitTag {
+			prevTag = ""
 		}
+		checkTag := prevTag
 		if explicitTag && ref.Tag != "" {
 			checkTag = ref.Tag
 		}
 		if checkTag == "" {
+			checkTag = target.CurrentTag
+		}
+		if checkTag == "" {
 			checkTag = "latest"
 		}
-		if !explicitTag && target.CheckTag == "" && !registry.IsVersionTag(checkTag) &&
+		borrowed := false
+		if !explicitTag && prevTag == "" && !registry.IsVersionTag(checkTag) &&
 			app != nil && registry.IsVersionTag(app.Version) {
 			checkTag = app.Version
+			borrowed = true
 		}
 		policy, policyJSON := target.Policy, target.PolicyJSON
 		switch {
 		case explicitTag || !registry.IsVersionTag(checkTag):
+			p := registry.DefaultPolicy(checkTag)
+			policy, policyJSON = p.Kind, ""
+		case borrowed:
+			// An upstream tag shaped like 4.1.4-r0-ls370: same version, extra
+			// build suffix, so only a regex finds the newer build.
+			policy = registry.PolicyRegex
+			policyJSON = `{"kind":"regex","regex":"^(?P<version>[vV]?\\d+(?:\\.\\d+)*)"}`
+		case repoChanged:
 			p := registry.DefaultPolicy(checkTag)
 			policy, policyJSON = p.Kind, ""
 		case policy == "" || policy == registry.PolicyPinned:
@@ -468,6 +485,12 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AutoApply != nil {
 		target.AutoApply = *body.AutoApply
+	}
+	// Refuse a strategy that cannot parse this tag: it would stick at
+	// invalid_ref on every check.
+	if err := (registry.Policy{Kind: target.Policy}).Validate(target.CheckTag); err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
 	if err := s.st.SaveImage(*target); err != nil {
 		writeErr(w, 500, err.Error())

@@ -222,3 +222,59 @@ func appImage(t *testing.T, ts *httptest.Server, pkg string) model.Image {
 	}
 	return detail.Images[0]
 }
+
+func putImage(t *testing.T, ts *httptest.Server, pkg string, id int64, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPut,
+		fmt.Sprintf("%s/api/apps/%s/images/%d", ts.URL, pkg, id), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+func TestUpstreamRepoSwitchDropsOldTag(t *testing.T) {
+	ts := testServer(t, true)
+	const pkg = "cloud.lazycat.app.transmission"
+	img := appImage(t, ts, pkg)
+	if code, body := putImage(t, ts, pkg, img.ID,
+		`{"upstreamRef":"docker.io/pgsty/mc:RELEASE.2026-11-12T00-00-00Z"}`); code != http.StatusOK {
+		t.Fatalf("set dated upstream: %d %s", code, body)
+	}
+	if img = appImage(t, ts, pkg); img.Policy != registry.PolicyDated || img.CheckTag != "RELEASE.2026-11-12T00-00-00Z" {
+		t.Fatalf("dated setup = policy %q tag %q", img.Policy, img.CheckTag)
+	}
+	// Switching to another repository must not carry the RELEASE tag over:
+	// that repo only publishes v0.1.x, so such a row fails every check.
+	if code, body := putImage(t, ts, pkg, img.ID, `{"upstreamRef":"docker.io/rustfs/rc"}`); code != http.StatusOK {
+		t.Fatalf("switch repo: %d %s", code, body)
+	}
+	img = appImage(t, ts, pkg)
+	if img.CheckTag != "4.1.4" || img.Policy != registry.PolicyRegex {
+		t.Fatalf("after switch = tag %q policy %q, want 4.1.4/regex", img.CheckTag, img.Policy)
+	}
+	if want := "docker.1ms.run/rustfs/rc:4.1.4"; img.PullRef != want {
+		t.Fatalf("pull ref = %q, want %q", img.PullRef, want)
+	}
+}
+
+func TestPolicyTagMismatchRejected(t *testing.T) {
+	ts := testServer(t, true)
+	const pkg = "cloud.lazycat.app.transmission"
+	img := appImage(t, ts, pkg)
+	if code, body := putImage(t, ts, pkg, img.ID,
+		`{"upstreamRef":"docker.io/pgsty/mc:RELEASE.2026-11-12T00-00-00Z"}`); code != http.StatusOK {
+		t.Fatalf("set dated upstream: %d %s", code, body)
+	}
+	img = appImage(t, ts, pkg)
+	if code, _ := putImage(t, ts, pkg, img.ID, `{"policy":"semver"}`); code != http.StatusBadRequest {
+		t.Fatalf("semver on a RELEASE tag = %d, want 400", code)
+	}
+	if got := appImage(t, ts, pkg); got.Policy != registry.PolicyDated {
+		t.Fatalf("policy = %q, want dated to be kept", got.Policy)
+	}
+}
