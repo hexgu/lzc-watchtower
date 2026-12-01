@@ -405,11 +405,16 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 		// A tag typed by the operator wins verbatim. Only a bare repository
 		// borrows the app version, which is the shape of store cache refs.
 		explicitTag := hasExplicitTag(body.UpstreamRef)
-		// A tag configured for another repository means nothing here, so
-		// switching the upstream drops it instead of carrying it over.
 		repoChanged := target.CheckRepo != "" && ref.Name() != target.CheckRepo
+		// A tag that the stored strategy cannot parse, or one configured for
+		// another repository, is unusable: re-derive both from the installed
+		// reference instead of carrying the broken pair forward.
+		staleTag := (registry.Policy{Kind: target.Policy}).Validate(target.CheckTag) != nil
 		prevTag := target.CheckTag
 		if repoChanged && !explicitTag {
+			staleTag = true
+		}
+		if staleTag {
 			prevTag = ""
 		}
 		checkTag := prevTag
@@ -438,7 +443,7 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			// build suffix, so only a regex finds the newer build.
 			policy = registry.PolicyRegex
 			policyJSON = `{"kind":"regex","regex":"^(?P<version>[vV]?\\d+(?:\\.\\d+)*)"}`
-		case repoChanged:
+		case repoChanged || staleTag:
 			p := registry.DefaultPolicy(checkTag)
 			policy, policyJSON = p.Kind, ""
 		case policy == "" || policy == registry.PolicyPinned:

@@ -28,6 +28,12 @@ func testServer(t *testing.T, demo bool) *httptest.Server {
 
 func testServerGitHub(t *testing.T, demo bool, githubAPI string) *httptest.Server {
 	t.Helper()
+	ts, _ := testServerStore(t, demo, githubAPI)
+	return ts
+}
+
+func testServerStore(t *testing.T, demo bool, githubAPI string) (*httptest.Server, *store.Store) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{StateDir: dir, LPKDir: filepath.Join(dir, "lpks"), CheckInterval: time.Hour,
 		DryRun: true, Demo: demo, GitHubAPI: githubAPI}
@@ -52,7 +58,7 @@ func testServerGitHub(t *testing.T, demo bool, githubAPI string) *httptest.Serve
 	}
 	ts := httptest.NewServer(New(cfg, st, eng, engine.NewHub(), pkgs, prov).Handler())
 	t.Cleanup(ts.Close)
-	return ts
+	return ts, st
 }
 
 func get(t *testing.T, ts *httptest.Server, path string, headers map[string]string) *http.Response {
@@ -276,5 +282,28 @@ func TestPolicyTagMismatchRejected(t *testing.T) {
 	}
 	if got := appImage(t, ts, pkg); got.Policy != registry.PolicyDated {
 		t.Fatalf("policy = %q, want dated to be kept", got.Policy)
+	}
+}
+
+func TestResaveRepairsUnusableTag(t *testing.T) {
+	ts, st := testServerStore(t, true, "")
+	const pkg = "cloud.lazycat.app.transmission"
+	img := appImage(t, ts, pkg)
+	// A row left behind by a repository switch: the stored strategy cannot
+	// parse the stored tag, so every check fails with invalid_ref.
+	img.Policy = registry.PolicySemver
+	img.CheckTag = "RELEASE.2026-11-12T00-00-00Z"
+	if err := st.SaveImage(img); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := putImage(t, ts, pkg, img.ID, `{"upstreamRef":"docker.io/rustfs/rc"}`); code != http.StatusOK {
+		t.Fatalf("re-save: %d %s", code, body)
+	}
+	got := appImage(t, ts, pkg)
+	if got.CheckTag != "4.1.4" || got.Policy != registry.PolicyRegex {
+		t.Fatalf("repaired = tag %q policy %q, want 4.1.4/regex", got.CheckTag, got.Policy)
+	}
+	if want := "docker.1ms.run/rustfs/rc:4.1.4"; got.PullRef != want {
+		t.Fatalf("pull ref = %q, want %q", got.PullRef, want)
 	}
 }
