@@ -287,3 +287,39 @@ func TestResolveChannelToConcreteTag(t *testing.T) {
 		t.Fatalf("resolution = %+v", res)
 	}
 }
+
+func TestSemverSelectAcrossBuildHashes(t *testing.T) {
+	p := Policy{Kind: PolicySemver}
+	tags := []string{
+		"2026.5.10-df1f24fb7", // current
+		"2026.7.30-0be6f8780",
+		"2026.11.30-ac80ddb03",
+		"2026.11.30-ffffffffff",
+		"2026.11.34-abcdef123",
+		"latest",
+		"2026.9.1",
+	}
+	got, err := p.Select("2026.5.10-df1f24fb7", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "2026.11.34-abcdef123" {
+		t.Fatalf("got %q, want 2026.11.34-abcdef123", got)
+	}
+	// Same core with a different hash is a rebuild, not a version bump.
+	got, err = p.Select("2026.11.30-ac80ddb03", []string{"2026.11.30-ac80ddb03", "2026.11.30-ffffffffff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("same core = %q, want no update", got)
+	}
+	// A plain numeric tag still needs an identical suffix.
+	got, err = p.Select("1.2.3", []string{"1.2.4-alpine", "1.2.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "1.2.4" {
+		t.Fatalf("plain = %q, want 1.2.4", got)
+	}
+}

@@ -115,13 +115,24 @@ func (p Policy) selectSemver(current string, tags []string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("current tag %q is not semver", current)
 	}
+	// Build tags such as searxng's 2026.5.10-df1f24fb7 carry a commit hash, and
+	// every release has a different one, so the suffix cannot be required to
+	// match; compare the numeric core and keep the family (hash or plain).
+	byHash := isBuildHash(cur.suffix)
 	var cands []semver
 	for _, t := range tags {
 		v, ok := parseSemver(t)
 		if !ok {
 			continue
 		}
-		if v.prefix != cur.prefix || v.suffix != cur.suffix {
+		if v.prefix != cur.prefix {
+			continue
+		}
+		if byHash {
+			if v.suffix != "" && !isBuildHash(v.suffix) {
+				continue
+			}
+		} else if v.suffix != cur.suffix {
 			continue
 		}
 		if !p.AllowPrerelease && isPrerelease(v.suffix) {
@@ -209,6 +220,25 @@ func matchGroup(re *regexp.Regexp, m []string, name string) string {
 		}
 	}
 	return ""
+}
+
+// isBuildHash reports whether a tag suffix is a commit/build hash such as
+// -df1f24fb7: a separator plus hex digits that include at least one digit.
+func isBuildHash(suffix string) bool {
+	if len(suffix) < 8 || (suffix[0] != '-' && suffix[0] != '.' && suffix[0] != '_') {
+		return false
+	}
+	digit := false
+	for _, c := range strings.ToLower(suffix[1:]) {
+		switch {
+		case c >= '0' && c <= '9':
+			digit = true
+		case c >= 'a' && c <= 'f':
+		default:
+			return false
+		}
+	}
+	return digit
 }
 
 // versionSuffix reports whether a tag's suffix is semver metadata rather than
