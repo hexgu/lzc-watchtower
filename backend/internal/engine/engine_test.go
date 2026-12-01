@@ -310,3 +310,46 @@ func TestDemoHomepagesSeeded(t *testing.T) {
 		t.Fatalf("release source = %q/%q", repo, source)
 	}
 }
+
+func TestCheckClearsStaleErrorWhenNothingNewer(t *testing.T) {
+	tags := []string{"RELEASE.2026-11-12T00-00-00Z", "RELEASE.2026-08-06T00-00-00Z"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/pgsty/mc/tags/list", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	e := newTestEngine(t)
+	pkg := "cloud.lazycat.app.demo"
+	if err := e.st.UpsertApp(model.App{PkgID: pkg, Version: "1.0.0", Supported: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReplaceImages(pkg, []model.Image{{
+		Service: "init", Location: "manifest",
+		OriginRef: "docker.1ms.run/rustfs/rc:v0.1.38", CurrentRef: "docker.1ms.run/rustfs/rc:v0.1.38",
+		CurrentTag: "v0.1.38", CheckRepo: host + "/pgsty/mc", CheckTag: "RELEASE.2026-11-12T00-00-00Z",
+		PullRef: "docker.1ms.run/pgsty/mc:RELEASE.2026-11-12T00-00-00Z",
+		Policy:  registry.PolicyDated, SourceOverride: true, Enabled: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	imgs, _ := e.st.ListImages(pkg)
+	if err := e.st.SetImageCheck(imgs[0].ID, "", "", "ERROR", "network", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CheckApp(context.Background(), pkg); err != nil {
+		t.Fatal(err)
+	}
+	imgs, err := e.st.ListImages(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imgs[0].Status != "OK" || imgs[0].Error != "" {
+		t.Fatalf("status = %q/%q, want OK with no error", imgs[0].Status, imgs[0].Error)
+	}
+	if imgs[0].CheckTag != "RELEASE.2026-11-12T00-00-00Z" {
+		t.Fatalf("check tag = %q", imgs[0].CheckTag)
+	}
+}

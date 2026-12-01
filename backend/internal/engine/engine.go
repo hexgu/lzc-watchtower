@@ -338,6 +338,10 @@ func (e *Engine) CheckApp(ctx context.Context, pkgID string) (*model.Update, err
 		if res != nil {
 			latestRef = res.Ref.String()
 			e.st.SetImageCheck(im.ID, latestRef, res.Digest, "OK", "", now)
+		} else if policy.Kind != registry.PolicyPinned {
+			// Nothing newer than the checked tag: record the check as successful
+			// so an error from an earlier attempt does not stick.
+			e.st.SetImageCheck(im.ID, "", "", "OK", "", now)
 		}
 		if res != nil && policy.Kind == registry.PolicyChannel {
 			// Resolve the installed reference every time: a digest recorded by
