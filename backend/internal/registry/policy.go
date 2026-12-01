@@ -14,6 +14,7 @@ const (
 	PolicyDigest  = "digest"
 	PolicySemver  = "semver"
 	PolicyRegex   = "regex"
+	PolicyDated   = "dated"
 	PolicyPinned  = "pinned"
 )
 
@@ -26,6 +27,11 @@ type Policy struct {
 }
 
 var versionRe = regexp.MustCompile(`^([vV]?)(\d+(?:\.\d+)*)(.*)$`)
+
+// datedRe matches timestamp release tags such as MinIO's
+// RELEASE.2026-11-12T00-00-00Z: any prefix, a UTC timestamp, any suffix.
+// The timestamp is zero padded, so string order is time order.
+var datedRe = regexp.MustCompile(`^(.*?)(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)(.*)$`)
 
 type semver struct {
 	prefix string
@@ -49,6 +55,16 @@ func parseSemver(tag string) (semver, bool) {
 		nums[i] = n
 	}
 	return semver{prefix: m[1], nums: nums, suffix: m[3], raw: tag}, true
+}
+
+// parseDated splits a timestamp release tag into prefix, timestamp key and
+// suffix (MinIO FIPS tags carry ".fips").
+func parseDated(tag string) (prefix, key, suffix string, ok bool) {
+	m := datedRe.FindStringSubmatch(tag)
+	if m == nil {
+		return "", "", "", false
+	}
+	return m[1], m[2], m[3], true
 }
 
 func cmpNums(a, b []int) int {
@@ -85,6 +101,8 @@ func (p Policy) Select(current string, tags []string) (string, error) {
 		return "", nil
 	case PolicySemver:
 		return p.selectSemver(current, tags)
+	case PolicyDated:
+		return p.selectDated(current, tags)
 	case PolicyRegex:
 		return p.selectRegex(current, tags)
 	default:
@@ -123,6 +141,26 @@ func (p Policy) selectSemver(current string, tags []string) (string, error) {
 		return "", nil
 	}
 	return best.raw, nil
+}
+
+// selectDated picks the newest tag that shares the current tag's prefix and
+// suffix and carries a later UTC timestamp.
+func (p Policy) selectDated(current string, tags []string) (string, error) {
+	prefix, curKey, suffix, ok := parseDated(current)
+	if !ok {
+		return "", fmt.Errorf("current tag %q is not a dated release", current)
+	}
+	best, bestKey := "", curKey
+	for _, t := range tags {
+		pre, key, suf, ok := parseDated(t)
+		if !ok || pre != prefix || suf != suffix {
+			continue
+		}
+		if key > bestKey {
+			best, bestKey = t, key
+		}
+	}
+	return best, nil
 }
 
 func (p Policy) selectRegex(current string, tags []string) (string, error) {
@@ -215,6 +253,11 @@ func DefaultPolicy(tag string) Policy {
 	}
 	v, ok := parseSemver(tag)
 	if !ok || !versionSuffix(v.suffix) {
+		// Timestamp releases (pgsty/mc:RELEASE.2026-11-12T00-00-00Z) order by
+		// time, not by semver numbers, so they get their own strategy.
+		if _, _, _, dated := parseDated(tag); dated {
+			return Policy{Kind: PolicyDated}
+		}
 		return Policy{Kind: PolicyPinned}
 	}
 	// A major-only tag such as 16 or 16-alpine is a moving alias for the

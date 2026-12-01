@@ -173,6 +173,7 @@ curl -X PATCH https://<box>/api/apps/<pkgId>/tracking \
 | `1.2.3`、`v1.2.3`、`4.1.4-r0` | `semver` | 同 major 内取最大，prefix/suffix 必须一致 |
 | `1.2`、`16.6` 等 | `semver` | 按数字元组比较，同 major 内取最大 |
 | `16`、`16-alpine`、`latest`、`stable`、`latest-pg17` | `channel` | 跟随浮动别名；更新时解析成同 digest 的最新具体 tag 写回（如 `latest-pg17` → `0.27.1-pg17`），保证 tag 变化 |
+| `RELEASE.2026-11-12T00-00-00Z` | `dated` | 时间戳发行版（MinIO 风格，如 LobeHub 的 `pgsty/mc`）；同前缀、同后缀里按时间取最新 |
 | `240915`、`81f735…`、`pg16` | `pinned` | 视为固定快照；可在镜像表里手动改成 `channel`、`digest` 或 `semver` |
 | 手动选择 | `digest` | 固定 tag、按 digest 检测，写回 `tag@sha256:…`；懒猫微服对同 tag 不重新拉取，优先用 `channel` |
 

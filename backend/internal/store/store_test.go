@@ -251,6 +251,40 @@ func TestMigrateCheckTagAndChannelPolicy(t *testing.T) {
 	}
 }
 
+func TestMigrateDatedPolicy(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := "cloud.lazycat.app.lobehub"
+	if err := s.ReplaceImages(pkg, []model.Image{{
+		Service: "minio", Location: "manifest",
+		OriginRef: "registry.lazycat.cloud/x/mc:t", CurrentRef: "registry.lazycat.cloud/x/mc:t",
+		CurrentTag: "RELEASE.2026-11-12T00-00-00Z", CheckRepo: "docker.io/pgsty/mc",
+		Policy: "pinned",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM settings WHERE key = 'dated_policy_v1'`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	imgs, err := s.ListImages(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imgs[0].Policy != registry.PolicyDated {
+		t.Fatalf("policy = %q, want dated", imgs[0].Policy)
+	}
+}
+
 func TestRescanKeepsDigestForSameRef(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

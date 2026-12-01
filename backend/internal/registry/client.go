@@ -79,7 +79,7 @@ func (c *Client) Resolve(ctx context.Context, checkRef Ref, policy Policy) (*Res
 	switch policy.Kind {
 	case PolicyPinned:
 		return nil, nil
-	case PolicySemver, PolicyRegex:
+	case PolicySemver, PolicyRegex, PolicyDated:
 		tags, truncated, err := c.Tags(ctx, checkRef)
 		if err != nil {
 			return nil, err

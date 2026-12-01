@@ -164,10 +164,20 @@ func (s *Store) migrate() error {
 	// Floating aliases (latest-pg17, 16-alpine) move to the channel policy so
 	// an update can rewrite them to a concrete tag.
 	if v, _ := s.GetSetting("channel_policy_v1"); v == "" {
-		if err := s.migrateChannelPolicy(); err != nil {
+		if err := s.migratePolicyTo(registry.PolicyChannel); err != nil {
 			return err
 		}
 		if err := s.SetSetting("channel_policy_v1", "1"); err != nil {
+			return err
+		}
+	}
+	// Timestamp releases (pgsty/mc:RELEASE.2026-11-12T00-00-00Z) were pinned;
+	// move them to the dated policy so new releases are offered.
+	if v, _ := s.GetSetting("dated_policy_v1"); v == "" {
+		if err := s.migratePolicyTo(registry.PolicyDated); err != nil {
+			return err
+		}
+		if err := s.SetSetting("dated_policy_v1", "1"); err != nil {
 			return err
 		}
 	}
@@ -203,8 +213,9 @@ func (s *Store) addColumn(table, name, typ string) error {
 	return err
 }
 
-// migrateChannelPolicy upgrades rows whose effective tag is a moving alias.
-func (s *Store) migrateChannelPolicy() error {
+// migratePolicyTo moves rows still on the default pinned policy whose tag now
+// maps to another strategy (floating aliases, timestamp releases).
+func (s *Store) migratePolicyTo(kind string) error {
 	rows, err := s.db.Query(`SELECT id,
 		COALESCE(NULLIF(check_tag,''), COALESCE(current_tag,'')), COALESCE(policy,'') FROM images`)
 	if err != nil {
@@ -221,7 +232,7 @@ func (s *Store) migrateChannelPolicy() error {
 		if policy != "" && policy != registry.PolicyDigest && policy != registry.PolicyPinned {
 			continue
 		}
-		if registry.DefaultPolicy(tag).Kind == registry.PolicyChannel {
+		if registry.DefaultPolicy(tag).Kind == kind {
 			ids = append(ids, id)
 		}
 	}
@@ -232,7 +243,7 @@ func (s *Store) migrateChannelPolicy() error {
 	rows.Close()
 	for _, id := range ids {
 		if _, err := s.db.Exec(`UPDATE images SET policy=?, policy_json='' WHERE id=?`,
-			registry.PolicyChannel, id); err != nil {
+			kind, id); err != nil {
 			return err
 		}
 	}

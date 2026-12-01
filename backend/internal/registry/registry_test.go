@@ -48,19 +48,21 @@ func TestSemverSelect(t *testing.T) {
 
 func TestDefaultPolicy(t *testing.T) {
 	cases := map[string]string{
-		"latest":              PolicyChannel,
-		"stable":              PolicyChannel,
-		"nightly":             PolicyChannel,
-		"latest-pg17":         PolicyChannel,
-		"16-alpine":           PolicyChannel, // postgres:16-alpine moves within 16.x
-		"16":                  PolicyChannel,
-		"1.27-slim":           PolicySemver,
-		"240915":              PolicyPinned, // dated snapshot
-		"pg16":                PolicyPinned,
-		"81f735fafaa4":        PolicyPinned,
-		"1.2.3":               PolicySemver,
-		"16.6-alpine":         PolicySemver,
-		"v5.2.4-libtorrentv1": PolicySemver,
+		"latest":                            PolicyChannel,
+		"stable":                            PolicyChannel,
+		"nightly":                           PolicyChannel,
+		"latest-pg17":                       PolicyChannel,
+		"16-alpine":                         PolicyChannel, // postgres:16-alpine moves within 16.x
+		"16":                                PolicyChannel,
+		"1.27-slim":                         PolicySemver,
+		"240915":                            PolicyPinned, // dated snapshot
+		"pg16":                              PolicyPinned,
+		"81f735fafaa4":                      PolicyPinned,
+		"1.2.3":                             PolicySemver,
+		"16.6-alpine":                       PolicySemver,
+		"v5.2.4-libtorrentv1":               PolicySemver,
+		"RELEASE.2026-11-12T00-00-00Z":      PolicyDated,
+		"RELEASE.2026-11-12T00-00-00Z.fips": PolicyDated,
 	}
 	for tag, want := range cases {
 		if got := DefaultPolicy(tag).Kind; got != want {
@@ -96,6 +98,62 @@ func TestClientAgainstFakeRegistry(t *testing.T) {
 	}
 	if res.Tag != "1.2.0" || res.Digest != "sha256:abc123" {
 		t.Fatalf("resolution = %+v", res)
+	}
+}
+
+func TestResolveDatedTag(t *testing.T) {
+	tags := []string{"RELEASE.2026-11-12T00-00-00Z", "RELEASE.2026-11-20T00-00-00Z", "latest"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tags/list"):
+			json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Docker-Content-Digest", "sha256:mc")
+			w.Header().Set("Content-Type", manifestAccept)
+			fmt.Fprint(w, `{"schemaVersion":2}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	ref, _ := ParseRef(host + "/pgsty/mc:RELEASE.2026-11-12T00-00-00Z")
+	res, err := NewClient(RegistryConfig{}).Resolve(context.Background(), ref, DefaultPolicy(ref.Tag))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Tag != "RELEASE.2026-11-20T00-00-00Z" || res.Digest != "sha256:mc" {
+		t.Fatalf("resolution = %+v", res)
+	}
+}
+
+func TestDatedSelect(t *testing.T) {
+	p := Policy{Kind: PolicyDated}
+	tags := []string{
+		"RELEASE.2026-11-12T00-00-00Z",
+		"RELEASE.2026-11-20T00-00-00Z",
+		"RELEASE.2026-11-13T00-00-00Z.fips",
+		"latest",
+		"RELEASE.2026-11-20T00-00-00Z.fips",
+	}
+	got, err := p.Select("RELEASE.2026-11-12T00-00-00Z", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "RELEASE.2026-11-20T00-00-00Z" {
+		t.Fatalf("got %q, want RELEASE.2026-11-20T00-00-00Z (suffix must match)", got)
+	}
+	got, err = p.Select("RELEASE.2026-11-20T00-00-00Z.fips", tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("already newest, got %q", got)
+	}
+	if _, err := p.Select("v1.2.3", tags); err == nil {
+		t.Fatal("non-dated current tag should be an error")
 	}
 }
 

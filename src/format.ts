@@ -59,6 +59,7 @@ export const policyLabels: Record<string, string> = {
   channel: '跟随浮动 Tag',
   digest: '按 digest',
   semver: '语义版本',
+  dated: '时间戳发行版',
   regex: '正则',
   pinned: '固定不更新',
 };
