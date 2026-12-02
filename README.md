@@ -209,6 +209,13 @@ curl 'https://<box>/api/apps/<pkgId>/release-notes?version=1.120.0'
 
 ## 验证状态
 
+### 0.3.10 卸载应用清理（2026-12-02）
+
+- 修复：卸载后的应用仍留在「应用」列表。`Refresh` 现在按平台 `QueryApplication` 的结果清理记录：状态为 `NotInstalled` 或已不在返回列表中的应用，连同其镜像行与未结束的候选更新一并删除；已完成/失败的历史保留作审计。
+- 根因：`Refresh` 只对新扫到的应用 `Upsert`，从不删除已经消失的记录，卸载后的应用就一直留在 SQLite 里。
+- 测试：后端 `go test ./...` 全通过（新增 `TestRefreshPrunesUninstalledApps`）；前端 `oxlint` / `tsc --noEmit` / 20 tests 通过；浏览器级 BDD E2E `bun run e2e` **24/24 通过**。
+- 真实微服 `jarrylab`：0.3.9 → 0.3.10 覆盖安装成功，容器 `Up (healthy)`、`version=202612021151`。部署前 `/api/apps` 为 64 个，其中 7 个经 `lzc-cli app status` 确认为 `NotInstalled`（bili-sync、grafana、docker-proxy、nexttraceweb、searxng、sctgdesk-server、airtrail）；部署后启动日志 `initial inventory ok apps=58`，这 7 个全部消失，剩余 58 个逐个核对均为 `Installed`。
+
 ### 0.3.5 展示 GitHub 更新内容（2026-12-01）
 
 - 新增「更新内容」卡片：从 GitHub Releases 读取候选版本说明，显示仓库、Tag、发布时间、正文与「在 GitHub 查看」链接。

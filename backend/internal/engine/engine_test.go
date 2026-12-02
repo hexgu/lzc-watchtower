@@ -353,3 +353,56 @@ func TestCheckClearsStaleErrorWhenNothingNewer(t *testing.T) {
 		t.Fatalf("check tag = %q", imgs[0].CheckTag)
 	}
 }
+
+func TestRefreshPrunesUninstalledApps(t *testing.T) {
+	e := newTestEngine(t)
+	gone := "cloud.lazycat.app.gone"
+	if err := e.st.UpsertApp(model.App{PkgID: gone, Title: "Gone", Version: "1.0.0", LastSeenAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReplaceImages(gone, []model.Image{{
+		Service: "web", Location: "manifest",
+		OriginRef: "ghcr.io/x/y:1.0.0", CurrentRef: "ghcr.io/x/y:1.0.0", CurrentTag: "1.0.0",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.CreateUpdate(model.Update{ID: "upd-gone-open", PkgID: gone, State: model.StateAvailable, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.CreateUpdate(model.Update{ID: "upd-gone-done", PkgID: gone, State: model.StateDone, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The mock platform does not report "gone", so a rescan must remove it.
+	if err := e.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if app, err := e.st.GetApp(gone); err != nil {
+		t.Fatal(err)
+	} else if app != nil {
+		t.Fatal("uninstalled app still present in the store")
+	}
+	if imgs, err := e.st.ListImages(gone); err != nil {
+		t.Fatal(err)
+	} else if len(imgs) != 0 {
+		t.Fatalf("uninstalled app left %d image rows", len(imgs))
+	}
+	if u, err := e.st.GetUpdate("upd-gone-open"); err != nil {
+		t.Fatal(err)
+	} else if u != nil {
+		t.Fatal("open candidate of an uninstalled app should be removed")
+	}
+	if u, err := e.st.GetUpdate("upd-gone-done"); err != nil {
+		t.Fatal(err)
+	} else if u == nil {
+		t.Fatal("finished history of an uninstalled app should be kept")
+	}
+	apps, err := e.st.ListApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 9 {
+		t.Fatalf("want the 9 platform apps, got %d", len(apps))
+	}
+}

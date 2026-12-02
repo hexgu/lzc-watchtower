@@ -30,6 +30,10 @@ type Options struct {
 type Result struct {
 	Apps   []model.App
 	Images map[string][]model.Image
+	// Present lists every app the platform still reports (any status except
+	// NotInstalled). The engine prunes stored apps missing from this set so an
+	// uninstalled app disappears from the UI instead of lingering forever.
+	Present []string
 }
 
 // Scan enumerates applications and reads each local LPK for image references.
@@ -40,6 +44,12 @@ func Scan(ctx context.Context, p platform.Provider, uid string, opts Options) (*
 	}
 	res := &Result{Images: map[string][]model.Image{}}
 	for _, info := range infos {
+		// NotInstalled means the app was uninstalled; anything else still exists
+		// on the box (Installed, or Failed mid-install) and must be kept.
+		if info.Status == "NotInstalled" {
+			continue
+		}
+		res.Present = append(res.Present, info.AppID)
 		if info.Status != "Installed" {
 			continue
 		}

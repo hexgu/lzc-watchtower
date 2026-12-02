@@ -1,6 +1,6 @@
 {
   "name": "lzc-watchtower",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "懒猫微服应用自动更新器：监控镜像、重打包 LPK 并通过平台 InstallLPK 覆盖安装",
   "type": "module",
   "scripts": {

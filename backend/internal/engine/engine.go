@@ -261,6 +261,11 @@ func (e *Engine) Refresh(ctx context.Context) error {
 			}
 		}
 	}
+	// Drop apps the platform no longer reports so an uninstalled LPK stops
+	// appearing in the app list.
+	if err := e.st.PruneApps(res.Present); err != nil {
+		return err
+	}
 	e.hub.Publish("apps", map[string]any{"count": len(res.Apps)})
 	return nil
 }

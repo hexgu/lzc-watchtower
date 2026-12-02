@@ -295,6 +295,56 @@ func (s *Store) UpsertApp(a model.App) error {
 	return err
 }
 
+// PruneApps drops applications the platform no longer reports (uninstalled),
+// along with their image rows and any open candidate updates. Finished history
+// (DONE/FAILED/DEGRADED/CANCELED) is kept as an audit trail.
+func (s *Store) PruneApps(keep []string) error {
+	keepSet := make(map[string]bool, len(keep))
+	for _, id := range keep {
+		keepSet[id] = true
+	}
+	rows, err := s.db.Query(`SELECT pkg_id FROM apps`)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keepSet[id] {
+			gone = append(gone, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const terminal = `('DONE','FAILED','DEGRADED','CANCELED')`
+	for _, id := range gone {
+		if _, err := tx.Exec(`DELETE FROM images WHERE pkg_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM updates WHERE pkg_id=? AND state NOT IN `+terminal, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM apps WHERE pkg_id=?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SetAppReleaseRepo records the operator-chosen GitHub repo; "" clears it.
 func (s *Store) SetAppReleaseRepo(pkgID, repo string) error {
 	_, err := s.db.Exec(`UPDATE apps SET release_repo=? WHERE pkg_id=?`, repo, pkgID)
