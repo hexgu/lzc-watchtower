@@ -26,10 +26,10 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@lazycatcloud/sdk": "^0.1.558",
+    "@lazycatcloud/sdk": "^0.2.0",
     "@solidjs/web": "^2.0.4",
-    "@ui-sdk/core": "0.1.0-beta.24",
-    "@ui-sdk/solid": "0.1.0-beta.24",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/solid": "0.1.0-beta.25",
     "solid-js": "^2.0.4"
   }
 }
